@@ -9,7 +9,8 @@
 //                             "check" 는 예전 방식의 정오 판별 알림("틀렸어요." 만). system 과 똑같이 다룬다.
 //   quiz_items          퀴즈 문제 하나 (세션별, 만든 순서대로) + 사용자가 쓴 답
 //   system_corrections  정오 판별에서 "틀렸어요" 가 나온 설명과 피드백
-//   gap_records         모르는 개념(= 세션 주제)별로 틀린 횟수 / "더 쉽게" 누른 횟수
+//   gap_records         모르는 개념(예: "아미노산")별로 틀린 횟수 / "더 쉽게" 누른 횟수
+//                       개념 이름은 정오 판별이 알려준다. 사용자 말에 {concept} 로도 저장된다. (예전 기록은 세션 주제)
 //   answer_levels       설명마다 어느 학교급 수준인지 판단한 결과 (레벨 1~5 + 근거)
 //
 // 기록 화면에서 세션을 삭제하면(hideSession) DB 에서 지우지 않고 sessions.ended_at 에 시각만 적는다.
@@ -208,6 +209,16 @@ export function dayKey(date) {
 const GAP_TOP = 3;
 
 /**
+ * 개념을 다룬 가장 최근 세션. (sessions 는 최근 순서) 사용자 말에 붙은 concept 이 같거나,
+ * 예전 기록처럼 세션 주제가 개념 이름인 세션. 없으면 undefined.
+ */
+function findSessionForConcept(sessions, concept) {
+  return sessions.find(
+    (s) => s.topic === concept || s.messages.some((m) => m.role === "user" && m.concept === concept),
+  );
+}
+
+/**
  * 프로필 화면에 필요한 기록을 한 번에 읽는다. (세션은 한 번만 읽어서 여러 곳에 같이 쓴다)
  *   lastTopic  가장 최근에 대화한 세션의 주제. 없으면 null.
  *   activity   날짜("YYYY-MM-DD")별로 내가 보낸 설명(메시지) 수. {"2026-10-24": 5, ...}
@@ -259,7 +270,7 @@ export async function getProfileStats() {
     // 횟수가 같으면 최근에 나온 개념이 먼저.
     .sort((a, b) => b.wrong + b.easy - (a.wrong + a.easy) || b.lastSeen.localeCompare(a.lastSeen))
     .slice(0, GAP_TOP)
-    .map((g) => ({ ...g, sessionId: sessions.find((s) => s.topic === g.concept)?.id ?? null }));
+    .map((g) => ({ ...g, sessionId: findSessionForConcept(sessions, g.concept)?.id ?? null }));
 
   return {
     lastTopic: sessions.find((s) => s.topic)?.topic ?? null,
@@ -385,7 +396,7 @@ function today() {
 }
 
 /**
- * 모르는 개념을 기록한다. 개념 이름은 세션 주제를 쓴다.
+ * 모르는 개념을 기록한다. 개념 이름은 정오 판별이 알려준 개념이다. (못 받았으면 chat.js 가 세션 주제를 넘긴다)
  *   kind = "wrong" → 정오 판별에서 틀림       (occurrence +1)
  *   kind = "easy"  → "더 쉽게" 버튼을 누름   (easy_btn_count +1)
  * 같은 사람의 같은 개념은 한 행에 횟수를 쌓고, 마지막으로 나온 날짜(last_seen)를 오늘로 바꾼다.

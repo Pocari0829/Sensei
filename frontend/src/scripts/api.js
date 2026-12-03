@@ -3,8 +3,27 @@
 // 모든 페이지가 이 한 곳을 통해서만 서버와 이야기한다.
 // ─────────────────────────────────────────────
 
-// 백엔드 서버 주소. 배포 주소가 바뀌면 여기만 고치면 된다.
-export const API_BASE = "http://127.0.0.1:5000";
+import * as config from "./config.js";
+import { supabase } from "./supabase.js";
+
+// 백엔드 서버 주소. config.js 의 API_BASE_URL 을 쓴다.
+//   개발: serve_frontend.py 가 .env 의 API_BASE_URL 로 만든다. (없으면 아래 기본값)
+//   배포: Vercel 환경변수 API_BASE_URL 로 build_config.mjs 가 만든다. (예: https://sensei-api.up.railway.app)
+// (import * as 로 읽는 이유: 예전 config.js 에 이 값이 없어도 오류 없이 기본값을 쓰게)
+export const API_BASE = (config.API_BASE_URL || "http://127.0.0.1:5000").replace(/\/+$/, "");
+
+/**
+ * 백엔드 요청에 붙일 헤더. 로그인 토큰을 Authorization 에 넣는다.
+ * 백엔드는 이 토큰으로 로그인한 사용자인지 확인한다. (backend/security.py)
+ * supabase-js 가 토큰이 만료되기 전에 알아서 새로 받아 두므로 getSession() 값을 그대로 쓰면 된다.
+ */
+async function authHeaders() {
+  const headers = { "Content-Type": "application/json" };
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
 
 /**
  * 하쿠에게 방금 한 설명을 보내고 꼬리질문을 받아온다.
@@ -15,16 +34,17 @@ export const API_BASE = "http://127.0.0.1:5000";
  * @param {{signal?: AbortSignal, level?: number|null}} options
  *   signal: 채팅 화면의 [멈추기] 버튼이 요청을 취소할 때 쓰는 AbortController 의 signal.
  *   level: 사용자 수준 1~5 (users.level_current). 높을수록 하쿠가 더 어렵게 묻는다. 없으면 수준 없이 평소처럼.
+ *   easier: [더 쉽게] 버튼으로 보낸 말이면 true. 백엔드가 이번 한 번은 수준 규칙보다 "쉽게 묻기" 를 먼저 따르게 한다.
  * @returns {Promise<{ok: true, question: string, is_correct: boolean, feedback?: string} | {ok: false, error: string, aborted?: true}>}
  *   is_correct 가 false 면 feedback 이 정오 판별 알림이다. (하쿠의 말이 아니라 "시스템 알림" 박스에 띄운다)
  *   멈추기로 취소됐으면 aborted: true 다. (오류가 아니므로 알림을 띄우지 않는다)
  */
-export async function askHaku(message, history = [], nickname = null, { signal, level = null } = {}) {
+export async function askHaku(message, history = [], nickname = null, { signal, level = null, easier = false } = {}) {
   try {
     const res = await fetch(`${API_BASE}/ask-haku`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, history, nickname, level }),
+      headers: await authHeaders(),
+      body: JSON.stringify({ message, history, nickname, level, easier }),
       signal,
     });
 
@@ -59,7 +79,7 @@ async function postJson(path, body) {
   try {
     const res = await fetch(`${API_BASE}${path}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await authHeaders(),
       body: JSON.stringify(body),
     });
 

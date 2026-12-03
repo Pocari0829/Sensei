@@ -56,6 +56,46 @@ export async function saveNickname(nickname) {
 }
 
 // ─────────────────────────────────────────────
+// 온보딩 설문(users.survey): {purpose, level, subject, daily_time, concern}
+//   처음 로그인했을 때 한 번 답한다 (survey.html). 비어 있으면 채팅에 들어갈 때 설문 화면으로 보낸다 (chat.js).
+//   "지금 내 수준"(level 1~5)이 처음 수준(level_init)과 지금 수준(level_current / level_score)이 된다.
+//   과목(subject)은 채팅 첫 화면의 예시 문장에 쓴다.
+// survey 칸을 만드는 SQL(supabase/2026-10-23_survey_and_grading.sql)을 실행하기 전이면(칸 없음 오류 42703)
+// 설문을 한 것으로 본다. (설문 화면에 갇히지 않게)
+// ─────────────────────────────────────────────
+
+/** 내 설문 답. 아직 안 했으면 null. survey 칸이 아직 없으면 {} (한 것으로 본다). */
+export async function getSurvey() {
+  const user = await requireUser();
+  const { data, error } = await supabase
+    .from("users")
+    .select("survey")
+    .eq("id", user.id)
+    .maybeSingle();
+  if (error?.code === "42703") return {};
+  if (error) throw error;
+  return data?.survey ?? null;
+}
+
+/** 설문을 이미 했는지. */
+export async function hasSurvey() {
+  return (await getSurvey()) !== null;
+}
+
+/**
+ * 설문 답을 저장하고, 자가 평가 수준을 처음 수준 / 지금 수준으로 정한다.
+ * upsert 인 이유는 saveNickname 과 같다.
+ */
+export async function saveSurvey(answers) {
+  const user = await requireUser();
+  const level = Math.round(clampLevel(Number(answers.level) || LEVEL_DEFAULT));
+  const { error } = await supabase
+    .from("users")
+    .upsert(userRow(user, { survey: answers, level_init: level, level_current: level, level_score: level }));
+  if (error) throw error;
+}
+
+// ─────────────────────────────────────────────
 // 프로필 사진(users.avatar): 파일 저장소(Storage)가 아니라 칸에 글자(data URL)로 바로 넣는다.
 //   "data:image/webp;base64,..." 처럼 생겼고, <img src> 에 그대로 넣으면 사진이 보인다.
 //   넣기 전에 프로필 화면이 256x256 으로 줄인다 (profile.js). 보통 20~40KB.

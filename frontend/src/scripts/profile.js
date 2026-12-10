@@ -10,6 +10,7 @@
 import * as store from "./store.js";
 import { signOut } from "./auth.js";
 import { renderDashboard } from "./dashboard.js";
+import { showNotice } from "./notice.js";
 import { cleanNickname, getProfile, saveAvatar, saveNickname } from "./user.js";
 
 // 아직 닉네임을 정하지 않았을 때(이름 정하기 화면을 거치기 전) 보여줄 이름.
@@ -87,7 +88,7 @@ saveBtn.addEventListener("click", async () => {
     renderNickname();
     exitEditMode();
   } catch (err) {
-    window.alert(`닉네임을 저장하지 못했어요. 다시 시도해주세요. (${err.message})`);
+    showNotice(`닉네임을 저장하지 못했어요. 다시 시도해주세요. (${err.message})`);
   } finally {
     saveBtn.disabled = false;
   }
@@ -150,7 +151,7 @@ avatarInput.addEventListener("change", async () => {
   avatarInput.value = "";
   if (!file) return;
   if (!file.type.startsWith("image/")) {
-    window.alert("사진 파일만 고를 수 있어요.");
+    showNotice("사진 파일만 고를 수 있어요.");
     return;
   }
 
@@ -161,7 +162,7 @@ avatarInput.addEventListener("change", async () => {
     profile = { ...profile, avatar };
     renderAvatar();
   } catch (err) {
-    window.alert(`프로필 사진을 바꾸지 못했어요. 다시 시도해주세요. (${err.message})`);
+    showNotice(`프로필 사진을 바꾸지 못했어요. 다시 시도해주세요. (${err.message})`);
   } finally {
     avatarBtn.classList.remove("is-busy");
   }
@@ -174,7 +175,7 @@ avatarResetBtn.addEventListener("click", async () => {
     profile = { ...profile, avatar: null };
     renderAvatar();
   } catch (err) {
-    window.alert(`기본 사진으로 바꾸지 못했어요. 다시 시도해주세요. (${err.message})`);
+    showNotice(`기본 사진으로 바꾸지 못했어요. 다시 시도해주세요. (${err.message})`);
   } finally {
     avatarResetBtn.disabled = false;
   }

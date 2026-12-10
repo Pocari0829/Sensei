@@ -441,6 +441,21 @@ async function gradeAll() {
   applyGrades(quiz);
 }
 
+/**
+ * 채점에 실패했을 때 시험지 맨 아래에 안내 카드(문제를 만들 때 쓰는 것과 같은 카드)를 띄운다.
+ * 예전에는 window.alert 팝업이었는데, 팝업은 화면을 막고 다른 화면의 알림과 모양도 달라서 바꿨다.
+ * text 가 비어 있으면 카드를 지운다. (다시 채점을 누를 때)
+ */
+function showGradeError(text) {
+  document.getElementById(NOTE_ID)?.remove();
+  if (!text) return;
+  const cards = document.querySelectorAll(".q-card");
+  const last = cards[cards.length - 1];
+  if (!last) return;
+  last.insertAdjacentHTML("afterend", infoCard(text));
+  document.getElementById(NOTE_ID)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
 submitBtn?.addEventListener("click", async (e) => {
   const hasUngraded = currentQuiz?.items.some((item) => item.isCorrect === null);
   // 채점할 문제가 없으면 원래 링크(학습 기록)로 간다.
@@ -450,10 +465,11 @@ submitBtn?.addEventListener("click", async (e) => {
 
   submitBtn.setAttribute("aria-disabled", "true");
   submitBtn.textContent = "채점하는 중...";
+  showGradeError("");
   try {
     await gradeAll();
   } catch (err) {
-    window.alert(`채점하지 못했어요. 잠시 후 다시 눌러 주세요. (${err.message})`);
+    showGradeError(`채점하지 못했어요. 잠시 후 다시 눌러 주세요. (${err.message})`);
     updateFooter(currentQuiz);
   } finally {
     submitBtn.removeAttribute("aria-disabled");

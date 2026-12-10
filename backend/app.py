@@ -32,13 +32,15 @@ from flask_cors import CORS
 from pydantic import BaseModel, Field
 
 import backend.prompts as prompts
+import backend.security as security
 
 
 # ─────────────────────────────────────────────
 # 설정
 # ─────────────────────────────────────────────
 app = Flask(__name__)
-CORS(app);
+# 허용한 프론트 주소(FRONTEND_ORIGINS)에서 온 요청만 브라우저가 응답을 읽을 수 있다. (backend/security.py)
+CORS(app, origins=security.allowed_origins())
 # Gemini 통신 객체. 함수 밖에 두어 서버 시작 시 1회만 생성하고 계속 재사용한다.
 # 함수 안에 넣으면 요청마다 새로 만들어져 느려진다.
 
@@ -96,6 +98,11 @@ class CheckResult(BaseModel):
     is_off_topic: bool = Field(
         description="학습과 전혀 상관없는 장난, 욕, 의미 없는 말(예: '히히 똥', 'ㅋㅋㅋㅋ', 'asdf')이면 true. "
         "인사, 질문, '모르겠어', 힌트 요청, 학습 내용에 대한 느낌·비유·경험은 false."
+    )
+    # 취약 개념(gap_records)의 이름으로 쓴다. 판별과 같은 호출에서 받으므로 Gemini 를 더 부르지 않는다.
+    concept: str = Field(
+        description="사용자의 설명이 다루는 핵심 개념의 이름. 교과서에 나오는 짧은 명사 하나 (예: '아미노산', '펩타이드 결합'). "
+        "틀린 설명이면 틀린 부분이 속한 개념. 질문, '모르겠어', 인사처럼 개념을 설명하는 말이 아니면 빈 문자열."
     )
     is_correct: bool = Field(
         description="사용자의 설명에 사실과 다른 내용이 있으면 false. "
@@ -170,7 +177,33 @@ class LevelResult(BaseModel):
 # ─────────────────────────────────────────────
 # 공통 도구 (세 주소가 같이 쓴다)
 # ─────────────────────────────────────────────
-def _history_to_contents(history, include_system=False):
+# 대화 기록 길이 제한. 매번 대화 전체를 Gemini 에 보내면 대화가 길어질수록 느려지고 사용량(토큰)이 계속 늘어난다.
+#   하쿠 / 정오 판별: 최근 CHAT_HISTORY_LIMIT 개만 본다. (꼬리질문과 판별에는 최근 흐름이면 충분하다)
+#   문제 만들기: 대화 전체가 근거라서 더 길게 QUIZ_HISTORY_LIMIT 개까지 본다.
+CHAT_HISTORY_LIMIT = 40
+QUIZ_HISTORY_LIMIT = 150
+# 메시지 하나의 최대 글자 수. 사용자가 새로 보내는 말은 이보다 길면 거절하고, 대화 기록 속 말은 잘라서 보낸다.
+# 채팅 입력칸(chat.html 의 maxlength)은 이보다 짧은 1000자다.
+MAX_MESSAGE_CHARS = 2000
+TOO_LONG_MESSAGE = f"한 번에 보내기에는 너무 길어요. {MAX_MESSAGE_CHARS}자 이하로 나눠서 설명해 주세요."
+
+
+def _too_long(message):
+    return len(str(message)) > MAX_MESSAGE_CHARS
+
+
+def _fail(message, e, status=500):
+    """Gemini 호출 등이 실패했을 때의 응답. 자세한 오류는 서버 로그에만 남기고, 화면에는 message 만 보낸다.
+    (오류 문구에는 모델 이름, 주소 같은 내부 정보가 들어 있을 수 있다)
+    사용량 초과면 QUOTA_MESSAGE 를 429 로 보낸다.
+    """
+    app.logger.warning("%s: %s", message, str(e)[:300])
+    if _is_quota_error(e):
+        return jsonify(ok=False, error=QUOTA_MESSAGE), 429
+    return jsonify(ok=False, error=message), status
+
+
+def _history_to_contents(history, include_system=False, limit=CHAT_HISTORY_LIMIT):
     """프론트가 보낸 대화 기록을 Gemini 의 Content 리스트로 바꾼다.
 
     history 는 [{role: "user" | "sensei" | "system" | "check", text: "..."}, ...] 형태.
@@ -179,12 +212,13 @@ def _history_to_contents(history, include_system=False):
     include_system=True (문제 생성) 일 때만 "[시스템 알림] ..." 으로 붙여서 어느 설명이 틀렸는지 알게 한다.
     "check" 는 예전 방식의 정오 판별 알림("틀렸어요.") 이라 "system" 과 똑같이 다룬다. (이미 저장된 대화용)
     형식이 이상한 항목은 조용히 건너뛴다 (프론트 버그 때문에 500 나면 안 되니까).
+    limit: 최근 몇 개의 말만 쓸지. 말 하나는 MAX_MESSAGE_CHARS 글자까지만 보낸다.
     """
     contents = []
     if not isinstance(history, list):
         return contents
 
-    for turn in history:
+    for turn in history[-limit:]:
         if not isinstance(turn, dict):
             continue
 
@@ -198,8 +232,12 @@ def _history_to_contents(history, include_system=False):
             text = f"[시스템 알림] {text}"
 
         role = "model" if turn.get("role") == "sensei" else "user"
-        contents.append(types.Content(role=role, parts=[types.Part(text=str(text))]))
+        text = str(text)[:MAX_MESSAGE_CHARS]
+        contents.append(types.Content(role=role, parts=[types.Part(text=text)]))
 
+    # 앞부분을 잘라 내서 하쿠(model)의 말로 시작하게 됐으면 그 말은 뺀다. (대화는 사용자의 말로 시작해야 자연스럽다)
+    while contents and contents[0].role == "model":
+        contents.pop(0)
     return contents
 
 
@@ -297,19 +335,47 @@ def _is_quota_error(e):
 # ─────────────────────────────────────────────
 # 정오 판별: ask_haku() 가 하쿠와 동시에 부른다
 # ─────────────────────────────────────────────
+def _last_haku_text(history):
+    """대화 기록에서 하쿠가 마지막으로 한 말. 없으면 빈 문자열."""
+    if not isinstance(history, list):
+        return ""
+    for turn in reversed(history):
+        if isinstance(turn, dict) and turn.get("role") == "sensei" and str(turn.get("text") or "").strip():
+            return str(turn["text"]).strip()
+    return ""
+
+
 def _check(message, history):
     """정오 판별. 구조는 ask_haku 와 같고 프롬프트 / 모델 / 응답 형식만 다르다.
 
     시스템은 하쿠의 답을 모르고, 하쿠는 판정을 모른다 (서로 다른 Gemini 호출).
     돌려주는 것은 CheckResult(is_correct, feedback). Gemini 호출이 실패하면 예외가 그대로 올라간다.
+
+    대화 전체가 아니라 "하쿠의 마지막 질문 + 이번 설명" 만 보낸다. (judge_level 과 같은 방식)
+    예전에는 대화 전체를 보내서, 맞는 설명을 해도 앞에서 이미 지적한 틀린 문장을 다시 판정해
+    같은 알림이 또 뜨고 틀린 횟수(gap_records)가 두 번 쌓였다.
     """
-    contents = _history_to_contents(history)
-    contents.append(types.Content(role="user", parts=[types.Part(text=str(message))]))
+    question = _last_haku_text(history)[:MAX_MESSAGE_CHARS]
+    if question:
+        text = f"하쿠의 질문: {question}\n사용자의 설명: {message}"
+    else:
+        text = f"사용자의 설명: {message}"
+    contents = [types.Content(role="user", parts=[types.Part(text=text)])]
 
     # CHECK_MODELS 를 앞에서부터 시도한다. (앞 모델이 분당 한도에 걸리면 다음 모델로)
     # temperature=0: 같은 설명에 매번 같은 판정이 나오도록 무작위성을 끈다. (켜 두면 같은 문장도 가끔 통과됐다)
     result, _ = _generate_with_models(CHECK_MODELS, contents, prompts.ASK_HAKU, CheckResult, temperature=0)
     return result
+
+
+# 개념 이름의 최대 길이. 프로필의 "다시 볼 개념" 에 한 줄로 보여야 하므로 길면 자른다.
+CONCEPT_MAX_LENGTH = 20
+
+
+def _clean_concept(concept):
+    """Gemini 가 준 개념 이름을 다듬는다. 따옴표와 앞뒤 공백을 빼고, 너무 길면 자른다. 없으면 빈 문자열."""
+    text = str(concept or "").strip().strip("'\"‘’“”").strip()
+    return text[:CONCEPT_MAX_LENGTH]
 
 
 # 하쿠가 호칭을 부른 뒤, 이만큼의 대답 동안은 다시 부르지 않는다. (4 = 다섯 번에 한 번쯤)
@@ -374,10 +440,17 @@ def ask_haku():
     if level:
         system_instruction += prompts.LEVEL_PROMPT.format(level=level)
 
+    # [더 쉽게] 버튼으로 보낸 말이면(easier: true) 이번 한 번은 수준 규칙보다 "쉽게 묻기" 가 먼저다.
+    # 맨 뒤에 붙여야 앞의 LEVEL_PROMPT("4~5 는 단순한 질문 금지") 보다 우선으로 읽힌다.
+    if data.get("easier") is True:
+        system_instruction += prompts.EASIER_PROMPT
+
     # message 가 비어 있으면 Gemini 호출 자체가 400 으로 터진다.
     # 여기서 미리 걸러서 프론트가 읽을 수 있는 형태로 돌려준다.
     if not message or not str(message).strip():
         return jsonify(ok=False, error="message 가 비어 있습니다."), 400
+    if _too_long(message):
+        return jsonify(ok=False, error=TOO_LONG_MESSAGE), 400
 
     # 정오 판별을 먼저 다른 일꾼에게 맡겨 두고, 그동안 하쿠를 부른다.
     # 예전에는 판별이 끝나야 하쿠를 불러서, 기다리는 시간이 둘을 더한 만큼이었다.
@@ -399,7 +472,7 @@ def ask_haku():
     except Exception as e:
         # Gemini 쪽 오류(키 문제, 네트워크, 모델명 오타 등)를 그대로 500 HTML 로 터뜨리면
         # 프론트의 res.json() 이 깨진다. JSON 으로 감싸서 돌려준다.
-        return jsonify(ok=False, error=f"하쿠가 응답하지 못했어요: {e}"), 500
+        return _fail("하쿠가 응답하지 못했어요. 잠시 후 다시 보내 주세요.", e)
 
     # question 이 실제 하쿠의 문장이다. 이제 정오 판별이 끝나기를 기다린다.
     try:
@@ -416,10 +489,36 @@ def ask_haku():
 
     # 정오 판별 결과는 하쿠의 말과 따로 보낸다.
     # 틀렸으면 chat.js 가 feedback 을 하쿠 말풍선이 아니라 "시스템 알림" 박스로 띄운다.
+    # concept 은 이 설명이 다룬 개념 이름이다. 프론트가 취약 개념(gap_records)을 기록할 때 쓴다. (설명이 아니면 빈 문자열)
+    concept = _clean_concept(check.concept)
     if not check.is_correct:
         feedback = check.feedback or "방금 설명에 틀린 부분이 있어요."
-        return jsonify(ok=True, question=question, is_correct=False, feedback=feedback)
-    return jsonify(ok=True, question=question, is_correct=True)
+        return jsonify(ok=True, question=question, is_correct=False, feedback=feedback, concept=concept)
+    return jsonify(ok=True, question=question, is_correct=True, concept=concept)
+
+
+# ─────────────────────────────────────────────
+# 2) 요청 검사: 모든 주소의 요청이 처리되기 전에 실행된다
+#    Gemini 를 부르는 주소는 로그인한 사용자만, 정해진 횟수까지만 쓸 수 있다. (backend/security.py)
+# ─────────────────────────────────────────────
+PROTECTED_PATHS = {"/ask-haku", "/check-system", "/generate-quiz", "/grade-quiz", "/judge-level"}
+
+
+@app.before_request
+def protect_gemini_routes():
+    # 브라우저가 진짜 요청 전에 보내는 확인 요청(OPTIONS)은 토큰이 없으므로 통과시킨다. (CORS 가 처리)
+    if request.method == "OPTIONS" or request.path not in PROTECTED_PATHS:
+        return None
+
+    try:
+        user_id = security.require_user(request.headers)
+    except security.AuthError as e:
+        return jsonify(ok=False, error=e.message, auth=True), e.status
+
+    limited = security.check_rate_limit(user_id)
+    if limited:
+        return jsonify(ok=False, error=limited, rate_limited=True), 429
+    return None
 
 
 # ─────────────────────────────────────────────
@@ -482,13 +581,17 @@ def check_system():
 
     if not message or not str(message).strip():
         return jsonify(ok=False, error="message 가 비어 있습니다."), 400
+    if _too_long(message):
+        return jsonify(ok=False, error=TOO_LONG_MESSAGE), 400
 
     try:
         result = _check(message, data.get("history", []))
     except Exception as e:
-        return jsonify(ok=False, error=f"정오 판별에 실패했어요: {e}"), 500
+        return _fail("정오 판별에 실패했어요. 잠시 후 다시 시도해 주세요.", e)
 
-    return jsonify(ok=True, is_correct=result.is_correct, feedback=result.feedback)
+    return jsonify(
+        ok=True, is_correct=result.is_correct, feedback=result.feedback, concept=_clean_concept(result.concept)
+    )
 
 
 # 문제 검사: Gemini 가 만든 문제가 시험지에 저장해도 되는 모양인지 확인하고, 프론트가 쓰는 모양으로 바꾼다.
@@ -546,7 +649,7 @@ def _choose_quiz_type(history, previous):
     문제를 만드는 호출과 나눈 이유: 유형 고르기 프롬프트(CHOOSE_QUIZ_TYPE)와 문제 프롬프트를 따로 다듬으려고.
     고르기에 실패해도(혼잡, 사용량 초과 등) 퀴즈가 막히지 않게, 이미 낸 문제 중 더 적게 나온 유형으로 정한다.
     """
-    contents = _history_to_contents(history, include_system=True)
+    contents = _history_to_contents(history, include_system=True, limit=QUIZ_HISTORY_LIMIT)
     request_text = "지금까지 대화로 다음 시험 문제의 유형을 골라줘."
     if previous:
         request_text += "\n아래는 이미 낸 문제야. ([ ] 안은 그 문제의 유형)\n" + "\n".join(
@@ -566,6 +669,10 @@ def _choose_quiz_type(history, previous):
     return result.type
 
 
+# 문제를 만들 때 "이미 낸 문제" 로 보내는 최대 개수
+PREVIOUS_LIMIT = 30
+
+
 @app.post("/generate-quiz")
 def generate_quiz():
     """지금까지의 대화로 시험지 문제를 하나 만든다. [퀴즈 풀기] 를 눌렀을 때 호출된다.
@@ -583,7 +690,7 @@ def generate_quiz():
     """
     data = request.get_json(silent=True) or {}
     history = data.get("history", [])
-    contents = _history_to_contents(history, include_system=True)
+    contents = _history_to_contents(history, include_system=True, limit=QUIZ_HISTORY_LIMIT)
 
     if not contents:
         return jsonify(ok=False, error="대화 기록이 없어서 문제를 만들 수 없어요."), 400
@@ -593,7 +700,8 @@ def generate_quiz():
     previous = data.get("previous", [])
     if not isinstance(previous, list):
         previous = []
-    previous = [q.strip() for q in previous if isinstance(q, str) and q.strip()]
+    # 이미 낸 문제는 최근 PREVIOUS_LIMIT 개만 보낸다. (시험지가 아주 길어져도 요청이 끝없이 커지지 않게)
+    previous = [q.strip()[:MAX_MESSAGE_CHARS] for q in previous if isinstance(q, str) and q.strip()][-PREVIOUS_LIMIT:]
 
     # ① 유형: 정해서 보냈으면 그대로, 안 보냈으면(이상한 값 포함) Gemini 에게 먼저 고르게 한다.
     quiz_type = data.get("type")
@@ -623,7 +731,7 @@ def generate_quiz():
     try:
         result, used_fallback = _generate_with_models(QUIZ_MODELS, contents, prompt, schema)
     except Exception as e:
-        return jsonify(ok=False, error=f"문제를 만들지 못했어요: {e}"), 500
+        return _fail("문제를 만들지 못했어요. 새로고침하면 다시 만들어요.", e)
 
     # 마지막 수단 모델로 만들었으면 퀴즈 화면에 안내 문구를 같이 띄운다.
     notice = {"notice": QUIZ_FALLBACK_NOTICE} if used_fallback else {}
@@ -670,6 +778,9 @@ def judge_level():
 
     if not message:
         return jsonify(ok=False, error="message 가 비어 있습니다."), 400
+    if _too_long(message):
+        return jsonify(ok=False, error=TOO_LONG_MESSAGE), 400
+    question = question[:MAX_MESSAGE_CHARS]
 
     # 대화 전체가 아니라 하쿠의 마지막 질문과 이번 대답만 보낸다. 판단할 대답이 무엇인지 헷갈리지 않게.
     text = f"하쿠의 질문: {question}\n사용자의 대답: {message}" if question else f"사용자의 설명: {message}"
@@ -680,12 +791,16 @@ def judge_level():
         result, _ = _generate_with_models(LEVEL_MODELS, contents, prompts.JUDGE_LEVEL, LevelResult)
     except Exception as e:
         app.logger.warning("대답 수준을 판단하지 못함: %s", e)
-        return jsonify(ok=False, error=f"대답 수준을 판단하지 못했어요: {e}"), 500
+        return _fail("대답 수준을 판단하지 못했어요.", e)
 
     # Gemini 가 범위 밖의 숫자를 줘도 1~5 안으로 맞춘다.
     level = min(max(result.level, LEVEL_MIN), LEVEL_MAX)
     app.logger.info("대답 수준: %d (%s)", level, result.reason)
     return jsonify(ok=True, is_explanation=result.is_explanation, level=level, reason=result.reason)
+
+
+# 한 번에 채점하는 최대 문제 수
+GRADE_ITEMS_LIMIT = 30
 
 
 @app.post("/grade-quiz")
@@ -702,6 +817,8 @@ def grade_quiz():
     items = data.get("items")
     if not isinstance(items, list) or not items:
         return jsonify(ok=False, error="채점할 문제가 없어요."), 400
+    if len(items) > GRADE_ITEMS_LIMIT:
+        return jsonify(ok=False, error=f"한 번에 {GRADE_ITEMS_LIMIT}문제까지 채점할 수 있어요."), 400
 
     lines = []
     for i, item in enumerate(items):
@@ -718,7 +835,7 @@ def grade_quiz():
     try:
         result, _ = _generate_with_models(GRADE_MODELS, contents, prompts.GRADE_QUIZ, GradeResult)
     except Exception as e:
-        return jsonify(ok=False, error=f"채점하지 못했어요: {e}"), 500
+        return _fail("채점하지 못했어요. 잠시 후 다시 제출해 주세요.", e)
 
     # 돌려받은 번호로 맞춘다. Gemini 가 빠뜨린 문제는 오답으로 본다.
     graded = {r.index: r.is_correct for r in result.results}

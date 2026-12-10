@@ -9,7 +9,7 @@
 
 import * as store from "./store.js";
 import { askHaku, judgeLevel } from "./api.js";
-import { applyAnswerLevel, getLevel, getNickname, lowerLevel } from "./user.js";
+import { applyAnswerLevel, getLevel, getNickname, getSurvey, lowerLevel } from "./user.js";
 import { NICKNAME_PAGE, getCurrentUser } from "./auth.js";
 
 const phoneEl = document.querySelector(".phone");
@@ -29,6 +29,9 @@ const sendBtn = document.getElementById("send-btn");
 const easierBtn = document.getElementById("easier-btn");
 const dontKnowBtn = document.getElementById("dontknow-btn");
 const quizBtn = document.getElementById("quiz-btn");
+
+// 설문을 아직 안 한 사람이 가는 화면.
+const SURVEY_PAGE = "./survey.html";
 
 let activeSession = null;
 // 메시지를 보내고 하쿠의 대답을 기다리는 중인지. 이동안 보내기 버튼은 [멈추기] 버튼이 된다.
@@ -481,7 +484,11 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
 
   showStageTyping();
 
-  const result = await askHaku(text, historyBeforeThisTurn, nickname, { signal: controller.signal, level });
+  const result = await askHaku(text, historyBeforeThisTurn, nickname, {
+    signal: controller.signal,
+    level,
+    easier: text === EASIER_MESSAGE,
+  });
   if (stopIfAborted()) return;
 
   // 응답을 받자마자 일단 캐릭터 화면을 "..." 가 아닌 평소 모습으로 되돌려 둔다.
@@ -496,6 +503,11 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
       .saveSession(session)
       .catch((err) => showAlert(`방금 대화를 저장하지 못했어요. 다음 메시지를 보낼 때 같이 저장돼요. (${err.message})`));
   } else if (result.ok) {
+    // 이 설명이 다룬 개념 이름을 사용자 말에 붙여 둔다. (아래 addMessage 가 대화 전체를 저장할 때 같이 저장된다)
+    // [더 쉽게] 를 누르면 가장 최근 개념을 취약 개념으로 기록한다. (lastConcept)
+    const userMessage = session.messages.findLast((m) => m.role === "user");
+    if (result.concept && userMessage) userMessage.concept = result.concept;
+
     // 정오 판별에서 틀렸으면, 하쿠의 대답 앞에 "시스템 알림" 을 끼워 넣는다. (사용자 말 → 알림 → 하쿠 순서)
     // 아래 addMessage 가 대화 전체를 저장하므로 여기서는 붙이기만 한다.
     // 하쿠에게 보내는 대화 기록에서는 백엔드가 이 알림을 뺀다. (하쿠는 판정을 모른다)
@@ -522,7 +534,7 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
 
     // 정오 판별에서 틀렸으면 DB 에도 따로 기록해 둔다. (system_corrections, gap_records)
     if (isWrong) {
-      recordWrongAnswer(session, text, result.feedback);
+      recordWrongAnswer(session, text, result.feedback, result.concept);
     }
   } else {
     showAlert(result.error || "답변을 가져오지 못했어요. 다시 시도해주세요.");
@@ -533,18 +545,25 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
 
 /**
  * 정오 판별에서 틀렸을 때: 틀린 설명과 피드백(system_corrections),
- * 모르는 개념(gap_records, 개념 이름 = 세션 주제)을 기록한다. 실패해도 대화는 계속한다.
+ * 모르는 개념(gap_records)을 기록한다. 실패해도 대화는 계속한다.
+ * 개념 이름은 정오 판별이 알려준 개념(예: "아미노산")이다. 받지 못했으면 세션 주제를 쓴다.
  */
-function recordWrongAnswer(session, text, feedback) {
+function recordWrongAnswer(session, text, feedback, concept) {
   store
     .addCorrection(session.id, text, feedback)
     .catch((err) => console.warn("틀린 설명을 저장하지 못했어요:", err));
 
-  if (session.topic) {
+  const name = concept || session.topic;
+  if (name) {
     store
-      .recordGap(session.topic, "wrong")
+      .recordGap(name, "wrong")
       .catch((err) => console.warn("모르는 개념을 저장하지 못했어요:", err));
   }
+}
+
+/** 세션에서 가장 최근에 설명한 개념 이름. 하나도 없으면(예전 대화 등) 세션 주제. */
+function lastConcept(session) {
+  return session?.messages?.findLast((m) => m.role === "user" && m.concept)?.concept || session?.topic || "";
 }
 
 /** 대화에서 하쿠가 마지막으로 한 말. 설명의 수준을 판단할 때 무엇에 대한 대답인지 같이 보낸다. 없으면 빈 문자열. */
@@ -577,10 +596,11 @@ composerForm.addEventListener("submit", (e) => {
 
 easierBtn.addEventListener("click", () => {
   if (isSending) return;
-  // "더 쉽게" 를 눌렀다 = 이 주제를 어려워한다. 모르는 개념(개념 이름 = 세션 주제)에 기록한다.
-  if (activeSession?.topic) {
+  // "더 쉽게" 를 눌렀다 = 방금 다루던 개념을 어려워한다. 가장 최근에 설명한 개념을 모르는 개념에 기록한다.
+  const concept = lastConcept(activeSession);
+  if (concept) {
     store
-      .recordGap(activeSession.topic, "easy")
+      .recordGap(concept, "easy")
       .catch((err) => console.warn("모르는 개념을 저장하지 못했어요:", err));
   }
   // 내 수준(users.level_current)도 한 단계 내린다. 저장을 기다리지 않고 바로 하쿠에게 보낸다.
@@ -621,6 +641,25 @@ async function loadNickname() {
 
   if (!nickname) {
     window.location.replace(NICKNAME_PAGE);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 설문을 했는지 확인한다. 아직이면 설문 화면으로 보내고 true 를 돌려준다.
+ * 확인하지 못해도 채팅은 할 수 있게 그냥 진행한다.
+ */
+async function checkSurvey() {
+  let survey;
+  try {
+    survey = await getSurvey();
+  } catch (err) {
+    console.warn("설문을 불러오지 못했어요:", err);
+    return false;
+  }
+  if (survey === null) {
+    window.location.replace(SURVEY_PAGE);
     return true;
   }
   return false;
@@ -673,7 +712,7 @@ async function init() {
   sendBtn.disabled = true;
   try {
     // 닉네임이 없으면 이름 정하기 화면으로 넘어가므로 세션은 불러오지 않는다.
-    const leaving = await loadNickname();
+    const leaving = (await loadNickname()) || (await checkSurvey());
     if (!leaving) {
       greetingText = await chooseVisitGreeting();
       await loadSession();

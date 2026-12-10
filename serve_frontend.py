@@ -51,10 +51,13 @@ def build_config_js():
     url = env.get("SUPABASE_URL") or ""
     key = env.get("SUPABASE_ANON_KEY") or ""
     google_client_id = env.get("GOOGLE_CLIENT_ID") or ""
+    # 백엔드(Flask) 주소. .env 에 없으면 python -m backend.app 의 기본 주소.
+    api_base_url = env.get("API_BASE_URL") or "http://127.0.0.1:5000"
     return (
         f"export const SUPABASE_URL = {json.dumps(url)};\n"
         f"export const SUPABASE_KEY = {json.dumps(key)};\n"
         f"export const GOOGLE_CLIENT_ID = {json.dumps(google_client_id)};\n"
+        f"export const API_BASE_URL = {json.dumps(api_base_url)};\n"
     )
 
 

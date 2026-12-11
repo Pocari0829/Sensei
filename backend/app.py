@@ -107,6 +107,7 @@ class CheckResult(BaseModel):
     is_correct: bool = Field(
         description="사용자의 설명에 사실과 다른 내용이 있으면 false. "
         "틀린 내용이 없거나, 질문·모르겠다는 말·힌트 요청처럼 사실을 설명하는 말이 아니거나, "
+        "하쿠의 질문에 대한 대답이 아니어도 사실이 맞으면 true. (질문과 관련 있는지는 판단하지 않는다) "
         "맛·식감·느낌·비유·의견처럼 사람마다 다를 수 있는 말이면 true."
     )
     feedback: str = Field(
@@ -413,6 +414,22 @@ def _level_from(data):
 # ─────────────────────────────────────────────
 # 1) 하쿠 꼬리질문 + 정오 판별 (동시에)
 # ─────────────────────────────────────────────
+# Gemini 가 빈 대답을 돌려줬을 때 하쿠가 대신 하는 말. 캐릭터를 지키고, 정답이나 힌트는 담지 않는다.
+# (예: "네가 알려줄래?" 처럼 역할을 뒤집는 말에 모델이 대답을 비우는 경우가 있었다. 빈 말풍선이 대화에 저장되고 흐름이 한 칸 밀렸다)
+HAKU_EMPTY_FALLBACK = "음… 하쿠가 잘 못 알아들었어. 다시 한 번 설명해 줄래?"
+
+
+def _ask_haku_text(contents, system_instruction):
+    """하쿠의 대답 문장. 빈 대답이면 한 번 더 묻고, 그래도 비어 있으면 HAKU_EMPTY_FALLBACK."""
+    for _ in range(2):
+        text, _ = _generate_with_models(HAKU_MODELS, contents, system_instruction)
+        text = str(text or "").strip()
+        if text:
+            return text
+        app.logger.warning("하쿠가 빈 대답을 돌려줌 (다시 시도)")
+    return HAKU_EMPTY_FALLBACK
+
+
 @app.post("/ask-haku")
 def ask_haku():
     """하쿠 꼬리질문 반환"""
@@ -468,7 +485,7 @@ def ask_haku():
         # 프롬프트를 contents 에 사용자 말과 같이 붙여 보내면
         # Gemini 가 그걸 '사용자가 한 말'로 취급해 캐릭터가 무너진다.
         # 반드시 system_instruction 으로 분리해서 넣을 것.
-        question, _ = _generate_with_models(HAKU_MODELS, contents, system_instruction)
+        question = _ask_haku_text(contents, system_instruction)
     except Exception as e:
         # Gemini 쪽 오류(키 문제, 네트워크, 모델명 오타 등)를 그대로 500 HTML 로 터뜨리면
         # 프론트의 res.json() 이 깨진다. JSON 으로 감싸서 돌려준다.

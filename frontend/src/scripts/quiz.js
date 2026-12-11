@@ -118,6 +118,8 @@ const NOTE_ID = "quiz-note";
 
 // 시험지에 있어야 하는 최소 문제 수. 이보다 적으면 대화가 그대로여도 모자란 만큼 만든다.
 const MIN_QUIZ_ITEMS = 1;
+// 개념 이름(?focus=)의 최대 길이. 주소에 긴 글을 넣어도 백엔드로 그대로 가지 않게. (백엔드의 FOCUS_MAX_CHARS 와 같은 값)
+const FOCUS_MAX_LENGTH = 50;
 
 function infoCard(text) {
   return `
@@ -254,7 +256,15 @@ function appendNewCards(quiz, from, scroll = from > 0) {
 
 async function loadQuiz() {
   // 채팅의 [퀴즈 풀기] 가 넘겨준 세션. 없으면(주소로 바로 들어옴) 가장 최근에 대화한 세션.
-  const sessionId = new URLSearchParams(window.location.search).get("session");
+  const params = new URLSearchParams(window.location.search);
+  const sessionId = params.get("session");
+  // 프로필의 "다시 볼 개념" 에서 들어왔으면 그 개념. 이 개념을 묻는 새 문제를 하나 만든다.
+  const focus = params.get("focus")?.trim().slice(0, FOCUS_MAX_LENGTH) || null;
+  if (focus) {
+    // 새로고침하거나 뒤로 가기로 다시 들어왔을 때 또 만들지 않게, 주소에서 focus 를 지운다.
+    params.delete("focus");
+    history.replaceState(null, "", `${window.location.pathname}?${params}`);
+  }
   let session;
   let quiz;
   try {
@@ -268,9 +278,9 @@ async function loadQuiz() {
   }
 
   // 학습과 상관없는 말과 그 경고는 빼고 보낸다.
-  const history = store.messagesForAI(session?.messages ?? []);
+  const talk = store.messagesForAI(session?.messages ?? []);
 
-  if (history.length === 0) {
+  if (talk.length === 0) {
     replaceCards(infoCard("아직 하쿠와 나눈 대화가 없어요. 먼저 설명을 해주세요!"));
     updatePager(0);
     return;
@@ -280,8 +290,9 @@ async function loadQuiz() {
   //   시험지가 MIN_QUIZ_ITEMS 개보다 적으면 → 모자란 만큼 (대화가 그대로여도. 예전에 하나만 만들어졌을 때 채운다)
   //   충분하면 → 마지막으로 문제를 만든 뒤에 대화가 늘었을 때만 1개
   //   대화도 그대로면(새로고침, 그냥 다시 들어옴) 저장된 문제만 보여주고 Gemini 를 부르지 않는다.
-  const hasNewTalk = history.length > quiz.messageCount;
-  const toMake = Math.max(MIN_QUIZ_ITEMS - quiz.items.length, hasNewTalk ? 1 : 0);
+  //   "다시 볼 개념" 에서 들어왔으면(focus) → 대화가 그대로여도 그 개념 문제를 1개. (첫 번째로 만드는 문제가 그 개념 문제)
+  const hasNewTalk = talk.length > quiz.messageCount;
+  const toMake = Math.max(MIN_QUIZ_ITEMS - quiz.items.length, hasNewTalk || focus ? 1 : 0);
   if (toMake === 0) {
     showQuiz(quiz);
     return;
@@ -290,8 +301,11 @@ async function loadQuiz() {
   // 예전 문제는 먼저 그대로 보여주고, 그 아래에 "만드는 중" 안내를 붙인다.
   // 백엔드는 한 번에 한 문제를 만드므로 toMake 번 부른다.
   // 한 문제가 만들어질 때마다 바로 보여주고, 다음 문제는 그 아래에서 이어서 만든다.
-  const firstNote =
-    quiz.items.length > 0 ? "문제를 더 만드는 중이에요..." : "대화를 바탕으로 문제를 만드는 중이에요...";
+  const firstNote = focus
+    ? `'${focus}' 문제를 만드는 중이에요...`
+    : quiz.items.length > 0
+      ? "문제를 더 만드는 중이에요..."
+      : "대화를 바탕으로 문제를 만드는 중이에요...";
   showQuiz(quiz, firstNote);
 
   let notice = "";
@@ -303,7 +317,7 @@ async function loadQuiz() {
       );
     }
 
-    const result = await addOneQuizItem(session, quiz, history, made === 0 && quiz.items.length > 0);
+    const result = await addOneQuizItem(session, quiz, talk, made === 0 && quiz.items.length > 0, made === 0 ? focus : null);
     if (result.notice) notice = result.notice;
 
     // 시험지가 비어 있는데 대화에 낼 만한 내용이 없으면, 채팅으로 돌려보내서 더 설명하게 한다.
@@ -330,11 +344,12 @@ async function loadQuiz() {
 
 /**
  * 문제를 하나 만들어 DB 에 저장하고, 안내 카드 자리에 그린다. scroll 이면 새 문제 쪽으로 화면을 내린다.
+ * focus(개념 이름)를 주면 그 개념을 묻는 문제를 만든다.
  * 돌려주는 것: {ok: true, notice?} | {ok: false, error, empty?}
  *   empty 는 대화에서 문제로 낼 만한 내용을 찾지 못했을 때 true 다.
  *   notice 는 백엔드가 마지막 수단 모델로 만들었을 때의 "오늘 사용량이 많아서…" 안내다.
  */
-async function addOneQuizItem(session, quiz, history, scroll) {
+async function addOneQuizItem(session, quiz, history, scroll, focus = null) {
   // 이미 낸 문제를 같이 보내서, 겹치지 않는 새 문제를 받는다.
   // 문제 유형(빈칸 주관식 / 객관식)은 정해서 보내지 않는다. 백엔드의 Gemini 가 대화 내용에 더 맞는 쪽을 고른다.
   // 내 수준(1~5)도 같이 보내서, 수준이 높을수록 더 어려운 문제를 받는다. 못 읽으면 수준 없이 만든다.
@@ -342,7 +357,7 @@ async function addOneQuizItem(session, quiz, history, scroll) {
     console.warn("수준을 불러오지 못했어요:", err);
     return null;
   });
-  const result = await generateQuiz(history, quiz.items.map((item) => item.question), level);
+  const result = await generateQuiz(history, quiz.items.map((item) => item.question), level, focus);
 
   // 실패해도 예전 문제는 화면에 그대로 남는다. 저장도 바꾸지 않으므로 다음에 다시 시도된다.
   if (!result.ok) {

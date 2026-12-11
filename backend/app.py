@@ -773,12 +773,17 @@ def _choose_quiz_type(history, previous):
 PREVIOUS_LIMIT = 30
 
 
+# 시험지 문제를 집중해서 낼 개념 이름(focus)의 최대 길이. quiz.js 의 FOCUS_MAX_LENGTH 와 같은 값.
+FOCUS_MAX_CHARS = 50
+
+
 @app.post("/generate-quiz")
 def generate_quiz():
     """지금까지의 대화로 시험지 문제를 하나 만든다. [퀴즈 풀기] 를 눌렀을 때 호출된다.
 
-    받는 것:     {history, previous?, type?, level?}  (previous = 이미 낸 문제의 지문들, level = 사용자 수준 1~5)
+    받는 것:     {history, previous?, type?, level?, focus?}  (previous = 이미 낸 문제의 지문들, level = 사용자 수준 1~5)
         level 을 보내면 수준이 높을수록 더 어려운 문제를 낸다. (QUIZ_LEVEL_PROMPT)
+        focus(개념 이름)를 보내면 그 개념을 묻는 문제를 낸다. (프로필의 "다시 볼 개념" 에서 시험지를 열었을 때)
         type 을 안 보내면(지금의 quiz.js) 두 단계로 만든다.
           ① _choose_quiz_type(): QUIZ_TYPE_MODEL 이 대화 내용을 보고 빈칸 주관식 / 객관식 중 더 맞는 유형을 고른다.
           ② QUIZ_MODELS 가 (앞에서부터 차례로) 고른 유형의 프롬프트(GENERATE_QUIZ / GENERATE_CHOICE_QUIZ)로 문제를 만든다.
@@ -811,6 +816,13 @@ def generate_quiz():
     # 대화가 하쿠(model) 의 말로 끝나면 Gemini 가 "무엇을 하라는 건지" 모르므로
     # 마지막에 사용자 요청 한 줄을 붙인다.
     request_text = "지금까지 대화로 시험지를 만들어줘."
+    focus = data.get("focus")
+    focus = focus.strip()[:FOCUS_MAX_CHARS] if isinstance(focus, str) else ""
+    if focus:
+        request_text += (
+            f"\n이번 문제는 '{focus}' 개념을 묻는 문제로 만들어줘. 사용자가 이 개념을 어려워해서 복습하려는 거야. "
+            "대화에서 이 개념이 나온 부분을 바탕으로 만들고, 대화에 이 개념이 없으면 대화의 다른 내용으로 만들어줘."
+        )
     if previous:
         request_text += (
             "\n아래는 이미 낸 문제야. 이 문제들과 겹치지 않게, 대화의 다른 내용으로 새 문제를 만들어줘.\n"

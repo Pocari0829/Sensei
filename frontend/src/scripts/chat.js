@@ -8,7 +8,7 @@
 // ─────────────────────────────────────────────
 
 import * as store from "./store.js";
-import { askHaku, judgeLevel } from "./api.js";
+import { askHaku, generateQuiz, judgeLevel } from "./api.js";
 import { applyAnswerLevel, getLevel, getNickname, getSurvey, lowerLevel } from "./user.js";
 import { NICKNAME_PAGE, getCurrentUser } from "./auth.js";
 
@@ -536,6 +536,9 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
     if (isWrong) {
       recordWrongAnswer(session, text, result.feedback, result.concept);
     }
+
+    // [퀴즈 풀기] 가 열렸으면 첫 문제를 화면 뒤에서 미리 만들어 둔다. (아래 "퀴즈 미리 만들기" 참고)
+    if (!saveError) prefetchQuiz(session);
   } else {
     showAlert(result.error || "답변을 가져오지 못했어요. 다시 시도해주세요.");
   }
@@ -615,12 +618,73 @@ easierBtn.addEventListener("click", () => {
 });
 dontKnowBtn.addEventListener("click", () => sendMessage(DONT_KNOW_MESSAGE, { skipLevel: true }));
 
-quizBtn.addEventListener("click", () => {
+// ─────────────────────────────────────────────
+// 퀴즈 미리 만들기
+//   [퀴즈 풀기] 가 열리면(설명 MIN_EXPLANATIONS_FOR_QUIZ 번 이상) 그 대화에 아직 문제가 하나도 없을 때,
+//   하쿠의 대답 직후 화면 뒤에서 첫 문제를 만들어 DB 에 저장해 둔다. (대화마다 한 번만)
+//   그러면 [퀴즈 풀기] 를 눌렀을 때 시험지가 기다림 없이 바로 뜬다.
+//   저장하는 방식(addQuizItems 의 messageCount)은 quiz.js 와 같아서, 그 뒤로 대화가 더 이어졌으면
+//   시험지 화면이 미리 만든 문제를 바로 보여주고 지금처럼 한 문제를 더 만든다.
+// ─────────────────────────────────────────────
+
+// 세션 id → 미리 만드는 중인 작업(Promise)
+const quizPrefetching = new Map();
+// 이미 문제가 있거나 미리 만들어 둔 세션 id (다시 만들지 않는다)
+const quizPrefetched = new Set();
+// [퀴즈 풀기] 를 눌렀는데 아직 만드는 중이면 이만큼까지 기다렸다가 넘어간다. (그 뒤는 시험지 화면이 이어서 만든다)
+const PREFETCH_WAIT_MS = 30000;
+
+function prefetchQuiz(session) {
+  if (!session?.id || quizPrefetched.has(session.id) || quizPrefetching.has(session.id)) return;
+  if (countExplanations(session) < MIN_EXPLANATIONS_FOR_QUIZ) return;
+
+  const job = (async () => {
+    // 이미 문제가 있으면 시험지 화면이 알아서 이어 만든다.
+    if ((await store.getQuiz(session.id)).items.length > 0) return true;
+
+    const history = store.messagesForAI(session.messages);
+    const myLevel = await getLevel().catch(() => null);
+    const result = await generateQuiz(history, [], myLevel);
+    if (!result.ok || !result.items?.length) return false;
+
+    // 그사이 시험지 화면에서 문제가 생겼으면 저장하지 않는다. (같은 문제가 두 번 생기지 않게)
+    if ((await store.getQuiz(session.id)).items.length > 0) return true;
+    await store.addQuizItems(session.id, result.items, history.length);
+    return true;
+  })()
+    .then((done) => {
+      // 실패했으면 표시하지 않아서 다음 대답 때 다시 시도한다.
+      if (done) quizPrefetched.add(session.id);
+    })
+    .catch((err) => console.warn("퀴즈를 미리 만들지 못했어요:", err))
+    .finally(() => quizPrefetching.delete(session.id));
+
+  quizPrefetching.set(session.id, job);
+}
+
+quizBtn.addEventListener("click", async () => {
   if (!activeSession || countExplanations(activeSession) < MIN_EXPLANATIONS_FOR_QUIZ) return;
+  const session = activeSession;
+
+  // 미리 만드는 중이면 끝날 때까지(최대 PREFETCH_WAIT_MS) 기다렸다가 넘어간다.
+  // 바로 넘어가면 페이지가 바뀌면서 요청이 끊기고, 시험지 화면이 처음부터 다시 만들게 된다.
+  const pending = quizPrefetching.get(session.id);
+  if (pending) {
+    quizBtn.disabled = true;
+    quizBtn.textContent = "문제 준비 중...";
+    await Promise.race([pending, new Promise((resolve) => setTimeout(resolve, PREFETCH_WAIT_MS))]);
+  }
+
   // 퀴즈 화면이 어느 세션으로 문제를 낼지 알 수 있게 세션 id 를 같이 넘긴다.
-  const params = new URLSearchParams({ session: activeSession.id });
-  if (activeSession.topic) params.set("topic", activeSession.topic);
+  const params = new URLSearchParams({ session: session.id });
+  if (session.topic) params.set("topic", session.topic);
   window.location.href = `./quiz.html?${params}`;
+});
+
+// 시험지에서 뒤로 가기로 돌아오면 브라우저가 이 페이지를 그대로 되살린다.
+// 그때 버튼이 "문제 준비 중..." 으로 잠겨 있지 않게 다시 그린다.
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) updateQuizBtn();
 });
 
 // ─────────────────────────────────────────────

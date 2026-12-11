@@ -16,10 +16,11 @@
 """
 
 import json
+import logging
 import os
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from typing import Literal
 
 from dotenv import load_dotenv
@@ -276,11 +277,48 @@ _day_exhausted_until = {}
 DAY_EXHAUSTED_SKIP_SECONDS = 60 * 60
 
 
+# 헤징(먼저 온 답 쓰기): 앞 모델이 HEDGE_AFTER_SECONDS 안에 답하지 않으면, 끝까지(최대 25초) 기다리지 않고
+# 다음 모델에도 같은 요청을 보내서 먼저 도착한 답을 쓴다. 평소에는 앞 모델이 먼저 답하므로 결과는 그대로이고,
+# 혼잡한 시간에 앞 모델이 멈춰 있을 때만 다음 모델이 대신한다. (예전에는 25초를 꽉 채워 기다려서 문제 생성이 40초 넘게 걸렸다)
+#   .env 의 HEDGE_AFTER_SECONDS 로 바꿀 수 있다. 0 이면 헤징을 끄고 예전처럼 한 모델씩 차례로 부른다.
+#   느린 모델의 요청은 취소되지 않고 끝까지 간다. 그래서 헤징이 일어난 만큼은 Gemini 사용량이 조금 늘어난다.
+HEDGE_AFTER_SECONDS = float(os.getenv("HEDGE_AFTER_SECONDS", "8"))
+# 동시에 기다리는 모델 수의 상한. (사용량이 너무 늘지 않게 둘까지만)
+MAX_PARALLEL_MODELS = 2
+_gemini_executor = ThreadPoolExecutor(max_workers=16)
+
+# 모델마다 걸린 시간을 백엔드 창에 남긴다. 예) [Gemini] 문제 생성 gemini-3.5-flash 성공 6.2초
+# 느려졌을 때 어느 모델이 멈췄는지 바로 보인다. .env 에 GEMINI_TIMING_LOG=0 이면 끈다.
+GEMINI_TIMING_LOG = os.getenv("GEMINI_TIMING_LOG", "1") != "0"
+if GEMINI_TIMING_LOG:
+    app.logger.setLevel(logging.INFO)
+
+# 로그에 보일 이름 (schema 이름 → 하는 일)
+_CALL_LABELS = {
+    "CheckResult": "정오 판별",
+    "QuizResult": "문제 생성",
+    "ChoiceResult": "문제 생성",
+    "QuizTypeResult": "유형 고르기",
+    "GradeResult": "채점",
+    "LevelResult": "수준 판단",
+}
+
+
+def _log_call(label, model, ok, seconds, error=None):
+    if not GEMINI_TIMING_LOG:
+        return
+    if ok:
+        app.logger.info("[Gemini] %s %s 성공 %.1f초", label, model, seconds)
+    else:
+        app.logger.info("[Gemini] %s %s 실패 %.1f초 (%s)", label, model, seconds, str(error)[:120])
+
+
 def _generate_with_models(models, contents, prompt, schema=None, temperature=None):
     """models 를 앞에서부터 시도해서 schema 모양의 답을 받는다. 돌려주는 것: (결과, 맨 뒤 모델로 받았는지).
     schema 가 None 이면 JSON 이 아니라 그냥 글(res.text)을 받는다. (하쿠)
 
     한 모델이 실패하면(사용량 초과, 혼잡, 시간 초과, 응답이 깨짐 등) 기다리지 않고 바로 다음 모델로 넘어간다.
+    한 모델이 HEDGE_AFTER_SECONDS 안에 답하지 않으면 다음 모델에도 같이 요청하고 먼저 온 답을 쓴다. (위 헤징 설명)
     맨 뒤 모델(하나뿐이면 그 모델)은 혼잡하거나 서버 오류가 나면 잠깐 기다렸다가 두 번 더 시도한다. 모두 실패하면 마지막 오류를 그대로 올린다.
     하쿠(HAKU_MODELS), 정오 판별(CHECK_MODELS), 문제 생성(QUIZ_MODELS), 채점(GRADE_MODELS),
     문제 유형 고르기(QUIZ_TYPE_MODELS), 대답 수준 판단(LEVEL_MODELS) 이 쓴다.
@@ -297,13 +335,17 @@ def _generate_with_models(models, contents, prompt, schema=None, temperature=Non
     def parse(res):
         return _parse(res, schema) if schema else res.text
 
+    label = _CALL_LABELS.get(getattr(schema, "__name__", ""), "하쿠" if schema is None else "Gemini")
+
     # 오늘 사용량을 다 쓴 모델은 한동안 건너뛴다. (부를 때마다 0.5초씩 버리고 실패하므로)
     # 단, 맨 뒤 모델은 넘어갈 곳이 없으므로 건너뛰지 않는다.
     now = time.time()
     tries = [m for m in models[:-1] if _day_exhausted_until.get(m, 0) <= now] + models[-1:]
 
-    for i, model in enumerate(tries):
+    def attempt(i, model):
+        """한 모델에 요청한다. 다른 일꾼(스레드)에서 돈다. 돌려주는 것: (결과, 맨 뒤 모델인지)"""
         is_last = i == len(tries) - 1
+        started = time.time()
         try:
             if is_last:
                 # 맨 뒤 모델은 잠깐 혼잡(503)하거나 서버 오류(500)가 나면 조금 기다렸다가 두 번 더 시도한다.
@@ -313,14 +355,54 @@ def _generate_with_models(models, contents, prompt, schema=None, temperature=Non
                 )
             else:
                 res = client.models.generate_content(model=model, contents=contents, config=config(MODEL_TIMEOUT_MS))
-            return parse(res), is_last and len(models) > 1
+            value = parse(res)
         except Exception as e:
             if "PerDay" in str(e):
                 _day_exhausted_until[model] = time.time() + DAY_EXHAUSTED_SKIP_SECONDS
-            if is_last:
-                app.logger.warning("모델 %s 도 실패 (더 넘어갈 모델 없음): %s", model, str(e)[:300])
-                raise
-            app.logger.warning("모델 %s 실패, 다음 모델로 넘어감: %s", model, str(e)[:200])
+            _log_call(label, model, False, time.time() - started, e)
+            raise
+        _log_call(label, model, True, time.time() - started)
+        return value, is_last
+
+    running = {}  # 기다리는 중인 요청 → 모델 이름
+    next_index = 0
+    last_error = None
+
+    def launch():
+        nonlocal next_index
+        model = tries[next_index]
+        running[_gemini_executor.submit(attempt, next_index, model)] = model
+        next_index += 1
+
+    launch()
+    while running:
+        can_hedge = HEDGE_AFTER_SECONDS > 0 and next_index < len(tries) and len(running) < MAX_PARALLEL_MODELS
+        done, _ = wait(running, timeout=HEDGE_AFTER_SECONDS if can_hedge else None, return_when=FIRST_COMPLETED)
+
+        if not done:
+            # 정해진 시간 안에 아무도 답하지 않았다 → 기다리던 모델은 그대로 두고 다음 모델도 같이 부른다.
+            if GEMINI_TIMING_LOG:
+                app.logger.info(
+                    "[Gemini] %s %s 가 %g초 넘게 답이 없어 %s 도 같이 요청",
+                    label, "/".join(running.values()), HEDGE_AFTER_SECONDS, tries[next_index],
+                )
+            launch()
+            continue
+
+        for future in done:
+            running.pop(future)
+            try:
+                value, is_last = future.result()
+                return value, is_last and len(models) > 1
+            except Exception as e:
+                last_error = e
+
+        # 실패한 모델이 있으면 바로 다음 모델을 부른다. (동시에 기다리는 수는 MAX_PARALLEL_MODELS 까지)
+        if next_index < len(tries) and len(running) < MAX_PARALLEL_MODELS:
+            launch()
+
+    app.logger.warning("모든 모델 실패 (더 넘어갈 모델 없음): %s", str(last_error)[:300])
+    raise last_error
 
 
 # Gemini 무료 사용량을 다 썼을 때 화면에 보여줄 문구.

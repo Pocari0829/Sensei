@@ -45,14 +45,34 @@ function isHidden(row) {
   return Boolean(row.ended_at);
 }
 
-/** DB 의 sessions 행을 화면 코드가 쓰는 모양 {id, topic, messages, createdAt, updatedAt} 으로 바꾼다. */
+/**
+ * 마지막으로 대화한 시각. 메시지마다 저장된 보낸 시각(ts) 중 가장 늦은 것.
+ * ts 가 하나도 없으면(아주 예전 기록) DB 의 updated_at 을 쓴다.
+ *
+ * updated_at 을 그대로 쓰지 않는 이유: updated_at 은 행이 바뀔 때마다 DB 가 지금 시각으로 바꾼다.
+ * 그래서 예전 대화의 이름만 바꿔도(renameSession) 그 대화가 "가장 최근 대화" 가 되어
+ * 학습 기록의 "지금 진행 중" 으로 올라가고, 채팅을 열면 그 대화가 열렸다.
+ */
+function lastActiveAt(messages, updatedAt) {
+  let last = 0;
+  for (const m of messages) {
+    if (typeof m?.ts === "number" && m.ts > last) last = m.ts;
+  }
+  return last || Date.parse(updatedAt);
+}
+
+/**
+ * DB 의 sessions 행을 화면 코드가 쓰는 모양 {id, topic, messages, createdAt, updatedAt} 으로 바꾼다.
+ * updatedAt 은 "마지막으로 대화한 시각" 이다. (lastActiveAt 참고. 이름을 바꿔도 달라지지 않는다)
+ */
 function toSession(row) {
+  const messages = Array.isArray(row.haku_log) ? row.haku_log : [];
   return {
     id: row.id,
     topic: row.topic,
-    messages: Array.isArray(row.haku_log) ? row.haku_log : [],
+    messages,
     createdAt: Date.parse(row.started_at),
-    updatedAt: Date.parse(row.updated_at),
+    updatedAt: lastActiveAt(messages, row.updated_at),
   };
 }
 
@@ -83,7 +103,10 @@ export function deriveTopic(text) {
   return `${trimmed.slice(0, TOPIC_MAX_LENGTH)}…`;
 }
 
-/** 내 세션 전부. 최근에 대화한 세션이 먼저 온다. 대화가 하나도 없는 세션과 숨긴 세션은 뺀다. */
+/**
+ * 내 세션 전부. 최근에 대화한 세션이 먼저 온다. 대화가 하나도 없는 세션과 숨긴 세션은 뺀다.
+ * 순서는 마지막 메시지 시각(toSession 의 updatedAt) 으로 다시 정렬한다. (DB 의 updated_at 은 이름만 바꿔도 바뀐다)
+ */
 export async function getAllSessions() {
   const user = await requireUser();
   const { data, error } = await supabase
@@ -92,7 +115,11 @@ export async function getAllSessions() {
     .eq("user_id", user.id)
     .order("updated_at", { ascending: false });
   if (error) throw error;
-  return data.filter((row) => !isHidden(row)).map(toSession).filter((s) => s.messages.length > 0);
+  return data
+    .filter((row) => !isHidden(row))
+    .map(toSession)
+    .filter((s) => s.messages.length > 0)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 /** 가장 최근에 대화한 세션. 없으면 null. (채팅 화면을 그냥 열었을 때 이어서 보여줄 세션) */
@@ -149,7 +176,7 @@ export async function saveSession(session) {
     .select("updated_at")
     .single();
   if (error) throw error;
-  session.updatedAt = Date.parse(data.updated_at);
+  session.updatedAt = lastActiveAt(session.messages, data.updated_at);
   return session;
 }
 

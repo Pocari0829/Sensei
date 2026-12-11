@@ -5,6 +5,7 @@
 // ─────────────────────────────────────────────
 
 import * as store from "./store.js";
+import { showNotice } from "./notice.js";
 
 const listEl = document.getElementById("history-list");
 const newSessionBtn = document.getElementById("new-session-btn");
@@ -176,7 +177,7 @@ listEl.addEventListener("submit", async (e) => {
     await store.renameSession(card.dataset.id, topic);
   } catch (err) {
     for (const el of form.elements) el.disabled = false;
-    window.alert(`주제 이름을 저장하지 못했어요. ${err.message}`);
+    showNotice(`주제 이름을 저장하지 못했어요. ${err.message}`);
     return;
   }
   render();
@@ -201,7 +202,7 @@ listEl.addEventListener("click", async (e) => {
     await store.hideSession(btn.closest(".session").dataset.id);
   } catch (err) {
     btn.disabled = false;
-    window.alert(`삭제하지 못했어요. ${err.message}`);
+    showNotice(`삭제하지 못했어요. ${err.message}`);
     return;
   }
   render();

@@ -134,6 +134,24 @@ function replaceCards(html) {
   anchor?.insertAdjacentHTML("afterend", html);
 }
 
+/**
+ * 하단 진행 막대: 전체 문제 중 답을 쓴(또는 이미 채점된) 문제의 비율.
+ * 답을 쓸 때마다 차오르고, 전부 채점되면 100% 가 된다.
+ * (예전에는 quiz.html 에 적힌 width: 50% 그대로라 몇 문제를 풀든 항상 절반이었다)
+ */
+function updateProgress(quiz) {
+  const fill = document.querySelector(".progress-bar__fill");
+  const bar = document.querySelector(".progress-bar");
+  if (!fill) return;
+  const items = quiz?.items ?? [];
+  const done = items.filter(
+    (item, i) => item.isCorrect === true || item.isCorrect === false || String(quiz.userAnswers?.[i] ?? "").trim() !== "",
+  ).length;
+  const percent = items.length > 0 ? Math.round((done / items.length) * 100) : 0;
+  fill.style.width = `${percent}%`;
+  bar?.setAttribute("aria-valuenow", String(percent));
+}
+
 function updatePager(total) {
   const pager = document.querySelector(".pager");
   const pagerText = document.querySelector(".pager-text");
@@ -143,6 +161,8 @@ function updatePager(total) {
     ).join("");
   }
   if (pagerText) pagerText.textContent = total > 0 ? `1 / ${total}` : "0 / 0";
+  // 문제가 없으면 막대도 비운다. (문제가 있으면 그린 뒤 updateFooter 가 채운다)
+  if (total === 0) updateProgress(null);
 }
 
 /**
@@ -153,6 +173,7 @@ function bindAnswers(quiz, from = 0) {
   const setAnswer = (i, value) => {
     quiz.userAnswers = quiz.userAnswers ?? [];
     quiz.userAnswers[i] = value;
+    updateProgress(quiz);
   };
 
   document.querySelectorAll(".q-card[data-index]").forEach((card) => {
@@ -394,6 +415,7 @@ function applyGrades(quiz) {
 
 /** 채점할 문제가 남았으면 [채점하기], 다 채점했으면 점수와 [기록 보기] 를 보여준다. */
 function updateFooter(quiz) {
+  updateProgress(quiz);
   if (!submitBtn) return;
   const graded = quiz.items.filter((item) => item.isCorrect === true || item.isCorrect === false);
   const ungraded = quiz.items.length - graded.length;

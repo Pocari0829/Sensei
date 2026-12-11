@@ -606,8 +606,8 @@ easierBtn.addEventListener("click", () => {
       .recordGap(concept, "easy")
       .catch((err) => console.warn("모르는 개념을 저장하지 못했어요:", err));
   }
-  // 내 수준(users.level_current)도 한 단계 내린다. 저장을 기다리지 않고 바로 하쿠에게 보낸다.
-  // 바로 보내는 이 메시지부터 쉬운 질문이 오게, 화면이 들고 있는 수준을 먼저 내려 두고 저장이 끝나면 DB 값으로 맞춘다.
+  // 내 수준 점수(users.level_score)도 반 단계 내린다. (user.js 의 EASIER_STEP) 저장을 기다리지 않고 바로 하쿠에게 보낸다.
+  // 바로 보내는 이 한 번은 확실히 쉬운 질문이 오게 한 단계 낮춰 보내고, 저장이 끝나면 DB 값으로 맞춘다.
   if (level) level = Math.max(1, level - 1);
   lowerLevel()
     .then((next) => {

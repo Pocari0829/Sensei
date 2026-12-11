@@ -166,10 +166,11 @@ class QuizTypeResult(BaseModel):
 # 레벨은 users 의 레벨과 같은 단계: 1 초등 저학년 / 2 초등 고학년 / 3 중학생 / 4 고등학생 / 5 대학생 이상
 # 유형 고르기와 같은 이유로 근거(reason)를 먼저 쓰게 한다.
 class LevelResult(BaseModel):
-    reason: str = Field(description="이 수준으로 판단한 근거. 대답에 쓴 용어와 설명의 깊이를 근거로 짧은 한 문장.")
+    reason: str = Field(description="이 수준으로 판단한 근거. 대답에 쓴 용어와 설명의 깊이를 근거로 짧은 한 문장. "
+                        "맞고 틀림, 하쿠의 질문에 맞는 대답인지는 근거로 쓰지 않는다.")
     is_explanation: bool = Field(
-        description="설명이면 짧아도 true. 질문, 모르겠다는 말, 힌트 요청, 인사, 맞장구처럼 설명이 아니거나, "
-        "색·이름·숫자처럼 한 단어로 답하는 질문에 그 답만 한 경우라 수준을 알 수 없으면 false."
+        description="이유나 과정이 들어 있는 설명이면 짧아도 true. 질문, 모르겠다는 말, 힌트 요청, 인사, 맞장구처럼 설명이 아니거나, "
+        "색·이름·숫자처럼 한 단어로 답하는 질문에 그 답만 한 경우, 사실 하나만 짧게 말해 설명의 깊이를 알 수 없는 경우는 false."
     )
     level: int = Field(
         description="1 초등학교 저학년, 2 초등학교 고학년, 3 중학생, 4 고등학생, 5 대학생 이상. 1~5 중 하나."

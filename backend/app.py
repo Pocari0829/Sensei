@@ -510,6 +510,8 @@ def _level_from(data):
 # Gemini 가 빈 대답을 돌려줬을 때 하쿠가 대신 하는 말. 캐릭터를 지키고, 정답이나 힌트는 담지 않는다.
 # (예: "네가 알려줄래?" 처럼 역할을 뒤집는 말에 모델이 대답을 비우는 경우가 있었다. 빈 말풍선이 대화에 저장되고 흐름이 한 칸 밀렸다)
 HAKU_EMPTY_FALLBACK = "음… 하쿠가 잘 못 알아들었어. 다시 한 번 설명해 줄래?"
+# 틀린 설명 뒤에 하쿠의 질문을 다시 받지 못했을 때(혼잡 등) 쓰는 문장. 틀린 말을 이어 묻지 않고 다시 설명해 달라고만 한다.
+HAKU_RETHINK_FALLBACK = "어? 나 헷갈려. 방금 그 부분 다시 한 번 생각해서 알려줄래?"
 
 
 def _ask_haku_text(contents, system_instruction):
@@ -564,7 +566,8 @@ def ask_haku():
 
     # 정오 판별을 먼저 다른 일꾼에게 맡겨 두고, 그동안 하쿠를 부른다.
     # 예전에는 판별이 끝나야 하쿠를 불러서, 기다리는 시간이 둘을 더한 만큼이었다.
-    # 지금은 둘 중 오래 걸리는 쪽만큼만 기다린다. (하쿠는 판정을 모르므로 판정을 기다릴 필요가 없다)
+    # 지금은 둘 중 오래 걸리는 쪽만큼만 기다린다. 대부분의 설명은 맞으므로 하쿠의 질문을 그대로 쓴다.
+    # 판별이 "틀림" 이면 그때만 하쿠를 한 번 더 불러서, 틀린 부분을 다시 설명해 달라는 질문으로 바꾼다. (아래)
     check_future = _check_executor.submit(_check, message, history)
 
     # 이전 대화 + 이번 메시지를 순서대로 이어 붙여서 맥락을 유지한다.
@@ -603,6 +606,15 @@ def ask_haku():
     concept = _clean_concept(check.concept)
     if not check.is_correct:
         feedback = check.feedback or "방금 설명에 틀린 부분이 있어요."
+        # 처음 만든 하쿠의 질문은 틀린 말을 믿고 이어 묻는 질문이라(예: '달이 어떻게 판을 끌어당겨?') 버리고,
+        # 사용자가 그 부분을 다시 생각해서 바르게 말하게 하는 질문으로 다시 받는다. (prompts.WRONG_ANSWER_PROMPT)
+        try:
+            question = _ask_haku_text(
+                contents, system_instruction + prompts.WRONG_ANSWER_PROMPT.format(feedback=feedback)
+            )
+        except Exception as e:
+            app.logger.warning("틀린 설명에 대한 하쿠의 질문을 받지 못해서 기본 문장을 씀: %s", e)
+            question = HAKU_RETHINK_FALLBACK
         return jsonify(ok=True, question=question, is_correct=False, feedback=feedback, concept=concept)
     return jsonify(ok=True, question=question, is_correct=True, concept=concept)
 

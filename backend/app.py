@@ -293,9 +293,13 @@ DAY_EXHAUSTED_SKIP_SECONDS = 60 * 60
 # 혼잡한 시간에 앞 모델이 멈춰 있을 때만 다음 모델이 대신한다. (예전에는 25초를 꽉 채워 기다려서 문제 생성이 40초 넘게 걸렸다)
 #   .env 의 HEDGE_AFTER_SECONDS 로 바꿀 수 있다. 0 이면 헤징을 끄고 예전처럼 한 모델씩 차례로 부른다.
 #   느린 모델의 요청은 취소되지 않고 끝까지 간다. 그래서 헤징이 일어난 만큼은 Gemini 사용량이 조금 늘어난다.
-HEDGE_AFTER_SECONDS = float(os.getenv("HEDGE_AFTER_SECONDS", "8"))
-# 동시에 기다리는 모델 수의 상한. (사용량이 너무 늘지 않게 둘까지만)
-MAX_PARALLEL_MODELS = 2
+# 목표: 사용자가 15초 안에 답을 받는다. (넘으면 화면이 "조금만 더 기다려 주세요" 를 띄운다. chat.js / quiz.js 의 SLOW_NOTICE_MS)
+#   예전(8초, 둘까지)에는 앞의 두 모델이 함께 멈추면 세 번째 모델이 24초 뒤에야 시작돼서 30초 넘게 걸렸다.
+#   지금은 5초마다 다음 모델을 더 불러서(셋까지) 0초, 5초, 10초에 시작한다. 세 번째 모델이 보통 5초 안팎이면 15초 안에 끝난다.
+#   평소(하쿠·정오 판별은 1~2초, 문제 생성은 3~6초)에는 첫 모델이 먼저 답하므로 헤징이 거의 일어나지 않는다.
+HEDGE_AFTER_SECONDS = float(os.getenv("HEDGE_AFTER_SECONDS", "5"))
+# 동시에 기다리는 모델 수의 상한. 셋까지. (더 늘리면 혼잡할 때 사용량만 늘고 빨라지지는 않는다)
+MAX_PARALLEL_MODELS = 3
 _gemini_executor = ThreadPoolExecutor(max_workers=16)
 
 # 모델마다 걸린 시간을 백엔드 창에 남긴다. 예) [Gemini] 문제 생성 gemini-3.5-flash 성공 6.2초
@@ -898,7 +902,11 @@ def judge_level():
 
     # Gemini 가 범위 밖의 숫자를 줘도 1~5 안으로 맞춘다.
     level = min(max(result.level, LEVEL_MIN), LEVEL_MAX)
-    app.logger.info("대답 수준: %d (%s)", level, result.reason)
+    # 설명이 아니라서 판단하지 않은 대답(is_explanation false)은 화면이 저장하지 않으므로, 로그에도 그렇게 남긴다.
+    if result.is_explanation:
+        app.logger.info("대답 수준: %d (%s)", level, result.reason)
+    else:
+        app.logger.info("대답 수준: 판단 안 함 (%s)", result.reason)
     return jsonify(ok=True, is_explanation=result.is_explanation, level=level, reason=result.reason)
 
 

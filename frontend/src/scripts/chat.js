@@ -8,7 +8,7 @@
 // ─────────────────────────────────────────────
 
 import * as store from "./store.js";
-import { askHaku, generateQuiz, judgeLevel } from "./api.js";
+import { SLOW_NOTICE_MS, askHaku, generateQuiz, judgeLevel } from "./api.js";
 import { applyAnswerLevel, getLevel, getNickname, getSurvey, lowerLevel } from "./user.js";
 import { NICKNAME_PAGE, getCurrentUser } from "./auth.js";
 
@@ -45,6 +45,10 @@ let view = "character";
 
 // [더 쉽게] / [모르겠어] 버튼이 보내는 말. 사용자가 직접 한 설명이 아니므로 설명 횟수에서 뺀다.
 const EASIER_MESSAGE = "방금 질문을 더 쉽게 다시 물어봐줄래?";
+// 하쿠의 대답이 SLOW_NOTICE_MS(15초) 넘게 오지 않을 때 위쪽 알림 칸에 띄우는 안내. 대답이 오면 지운다.
+const SLOW_REPLY_MESSAGE = "하쿠가 생각이 조금 길어지고 있어요. 조금만 더 기다려 주세요.";
+// [퀴즈 풀기] 를 눌렀는데 문제를 만드는 데 SLOW_NOTICE_MS 넘게 걸릴 때 버튼에 보여주는 글.
+const SLOW_QUIZ_BUTTON_TEXT = "조금만 더 기다려 주세요...";
 const DONT_KNOW_MESSAGE = "음... 모르겠어. 힌트를 줄 수 있어?";
 
 // 직접 설명을 이만큼 해야 [퀴즈 풀기] 를 누를 수 있다. (기획서 예상 문제점 ③: 설명이 거의 없으면 낼 문제가 없다)
@@ -156,6 +160,9 @@ function showSessionInUrl(id) {
  *     (답이 오면 render()가 다시 불려서 새 말로 바뀐다)
  */
 function renderStage(messages) {
+  // 앞의 하쿠 말이 아직 한 글자씩 찍히는 중이면 먼저 멈춘다.
+  // 안 멈추면 새로 넣은 문장 뒤에 앞 문장의 남은 글자가 계속 붙는다. (예: '…알려줄래?럼 아')
+  stopTyping();
   // 처음에는 숨겨 둔 말풍선(chat.html)을 이때 켠다. (불러오기 전에 "안녕!" 이 잠깐 보였다가 바뀌지 않게)
   stageBubble.hidden = false;
   stageBubble.classList.remove("is-typing");
@@ -357,6 +364,12 @@ const TYPING_SPEED = 28;
 
 let typingTimer = null;
 
+/** 한 글자씩 찍고 있던 타이핑을 멈춘다. 말풍선을 새로 그리기 전에 부른다. (renderStage, showStageTyping) */
+function stopTyping() {
+  clearInterval(typingTimer);
+  typingTimer = null;
+}
+
 /** 글자를 하나씩 el 에 채워 넣는다. el.textContent 에 이미 들어있는 완성된 문장을 대상으로 한다. */
 function typeElementText(el, onTick) {
   if (!el) return;
@@ -402,6 +415,7 @@ function typeStageBubble() {
 
 /** 하쿠의 대답을 기다리는 동안 캐릭터 화면에 "..." 점 세 개를 보여준다. */
 function showStageTyping() {
+  stopTyping();
   stageBubble.classList.remove("is-typing");
   stageBubble.className = "chat-greeting typing-dots";
   stageBubble.setAttribute("aria-label", "하쿠가 생각하는 중");
@@ -484,11 +498,15 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
 
   showStageTyping();
 
+  // 15초가 지나도 대답이 없으면 "조금만 더 기다려 주세요" 를 띄운다. 대답이 오면(또는 멈추면) 지운다.
+  const slowTimer = setTimeout(() => showAlert(SLOW_REPLY_MESSAGE), SLOW_NOTICE_MS);
   const result = await askHaku(text, historyBeforeThisTurn, nickname, {
     signal: controller.signal,
     level,
     easier: text === EASIER_MESSAGE,
   });
+  clearTimeout(slowTimer);
+  if (alertBanner.textContent.includes(SLOW_REPLY_MESSAGE)) hideAlert();
   if (stopIfAborted()) return;
 
   // 응답을 받자마자 일단 캐릭터 화면을 "..." 가 아닌 평소 모습으로 되돌려 둔다.
@@ -672,7 +690,10 @@ quizBtn.addEventListener("click", async () => {
   if (pending) {
     quizBtn.disabled = true;
     quizBtn.textContent = "문제 준비 중...";
+    // 15초가 넘으면 버튼 글을 "조금만 더 기다려 주세요..." 로 바꾼다.
+    const slowTimer = setTimeout(() => (quizBtn.textContent = SLOW_QUIZ_BUTTON_TEXT), SLOW_NOTICE_MS);
     await Promise.race([pending, new Promise((resolve) => setTimeout(resolve, PREFETCH_WAIT_MS))]);
+    clearTimeout(slowTimer);
   }
 
   // 퀴즈 화면이 어느 세션으로 문제를 낼지 알 수 있게 세션 id 를 같이 넘긴다.

@@ -26,7 +26,7 @@ document.addEventListener("DOMContentLoaded", () => {
 // (import 는 모듈 맨 위가 아니어도 동작한다)
 // ─────────────────────────────────────────────
 import * as store from "./store.js";
-import { generateQuiz, gradeQuiz } from "./api.js";
+import { SLOW_NOTICE_MS, generateQuiz, gradeQuiz } from "./api.js";
 import { getLevel } from "./user.js";
 
 // 나중에 채점할 때 쓰려고 받은 정답을 여기 보관해둔다. (화면에는 안 보임)
@@ -120,6 +120,9 @@ const NOTE_ID = "quiz-note";
 const MIN_QUIZ_ITEMS = 1;
 // 개념 이름(?focus=)의 최대 길이. 주소에 긴 글을 넣어도 백엔드로 그대로 가지 않게. (백엔드의 FOCUS_MAX_CHARS 와 같은 값)
 const FOCUS_MAX_LENGTH = 50;
+// 문제 만들기나 채점이 SLOW_NOTICE_MS(15초) 넘게 걸릴 때 안내 카드에 보여주는 글.
+const SLOW_QUIZ_NOTE = "문제를 만드는 데 시간이 조금 걸리고 있어요. 조금만 더 기다려 주세요...";
+const SLOW_GRADE_NOTE = "채점이 조금 늦어지고 있어요. 조금만 더 기다려 주세요...";
 
 function infoCard(text) {
   return `
@@ -317,7 +320,10 @@ async function loadQuiz() {
       );
     }
 
+    // 15초가 지나도 문제가 안 오면 "만드는 중" 안내 카드의 글을 "조금만 더 기다려 주세요" 로 바꾼다.
+    const slowTimer = setTimeout(() => setNote(SLOW_QUIZ_NOTE), SLOW_NOTICE_MS);
     const result = await addOneQuizItem(session, quiz, talk, made === 0 && quiz.items.length > 0, made === 0 ? focus : null);
+    clearTimeout(slowTimer);
     if (result.notice) notice = result.notice;
 
     // 시험지가 비어 있는데 대화에 낼 만한 내용이 없으면, 채팅으로 돌려보내서 더 설명하게 한다.
@@ -503,9 +509,14 @@ submitBtn?.addEventListener("click", async (e) => {
   submitBtn.setAttribute("aria-disabled", "true");
   submitBtn.textContent = "채점하는 중...";
   showGradeError("");
+  // 15초가 지나도 채점이 안 끝나면 시험지 아래에 "조금만 더 기다려 주세요" 카드를 띄운다. (끝나면 지운다)
+  const slowTimer = setTimeout(() => showGradeError(SLOW_GRADE_NOTE), SLOW_NOTICE_MS);
   try {
     await gradeAll();
+    clearTimeout(slowTimer);
+    showGradeError("");
   } catch (err) {
+    clearTimeout(slowTimer);
     showGradeError(`채점하지 못했어요. 잠시 후 다시 눌러 주세요. (${err.message})`);
     updateFooter(currentQuiz);
   } finally {

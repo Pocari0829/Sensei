@@ -12,6 +12,10 @@ import { supabase } from "./supabase.js";
 // (import * as 로 읽는 이유: 예전 config.js 에 이 값이 없어도 오류 없이 기본값을 쓰게)
 export const API_BASE = (config.API_BASE_URL || "http://127.0.0.1:5000").replace(/\/+$/, "");
 
+// 사용자가 이만큼(15초) 넘게 기다리면 화면에 "조금만 더 기다려 주세요" 안내를 띄운다. (chat.js, quiz.js)
+// 백엔드도 이 안에 끝나도록 느린 모델 대신 다음 모델을 같이 부른다. (app.py 의 HEDGE_AFTER_SECONDS)
+export const SLOW_NOTICE_MS = 15000;
+
 /**
  * 백엔드 요청에 붙일 헤더. 로그인 토큰을 Authorization 에 넣는다.
  * 백엔드는 이 토큰으로 로그인한 사용자인지 확인한다. (backend/security.py)

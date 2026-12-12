@@ -286,8 +286,9 @@ function renderGaps(gaps) {
           <span class="gap-item__meta">${meta}</span>
         </span>`;
       // 그 주제로 대화한 세션이 남아 있으면 시험지로 바로 간다. (삭제했으면 링크 없이 보여주기만)
+      // focus 를 보내면 시험지가 이 개념을 묻는 새 문제를 하나 만든다. (quiz.js 의 loadQuiz)
       if (!gap.sessionId) return `<li class="gap-item"><div class="gap-item__row">${body}</div></li>`;
-      const href = `./quiz.html?${new URLSearchParams({ session: gap.sessionId, topic: gap.concept })}`;
+      const href = `./quiz.html?${new URLSearchParams({ session: gap.sessionId, topic: gap.concept, focus: gap.concept })}`;
       return `
         <li class="gap-item">
           <a class="gap-item__row" href="${escapeHtml(href)}" aria-label="${escapeHtml(gap.concept)} 시험지 풀기">

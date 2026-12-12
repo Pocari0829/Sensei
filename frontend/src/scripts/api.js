@@ -119,12 +119,13 @@ export function checkSystem(message, history = []) {
  * @param {{role: "user"|"sensei"|"system", text: string}[]} history - 대화 전체.
  * @param {string[]} previous - 이미 낸 문제의 지문들. 보내면 이것과 겹치지 않는 새 문제를 만든다.
  * @param {number|null} level - 사용자 수준 1~5 (users.level_current). 높을수록 더 어려운 문제를 낸다. 없으면 수준 없이 평소처럼.
+ * @param {string|null} focus - 이 개념을 묻는 문제로 만들어 달라는 개념 이름. (프로필의 "다시 볼 개념" 에서 들어왔을 때) 없으면 대화 전체에서.
  * @returns {Promise<{ok: true, items: {type: "blank"|"choice", question: string, answers: string[], choices?: string[]}[], notice?: string} | {ok: false, error: string}>}
  *   items 는 보통 1개이고, 대화에 문제로 낼 내용이 없으면 빈 목록이다.
  *   notice 는 백엔드가 마지막 수단 모델로 만들었을 때 화면에 띄울 안내 문구다.
  */
-export function generateQuiz(history = [], previous = [], level = null) {
-  return postJson("/generate-quiz", { history, previous, level });
+export function generateQuiz(history = [], previous = [], level = null, focus = null) {
+  return postJson("/generate-quiz", { history, previous, level, focus });
 }
 
 /**

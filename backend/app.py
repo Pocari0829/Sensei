@@ -75,16 +75,14 @@ GRADE_MODELS = _model_list("GRADE_MODEL", ",".join(QUIZ_MODELS))
 MODEL_TIMEOUT_MS = 25_000
 LAST_MODEL_TIMEOUT_MS = 60_000
 QUIZ_FALLBACK_NOTICE = "오늘 사용량이 많아서 문제 품질이 조금 떨어질 수 있어요."
-# 문제 유형(빈칸 주관식 / 객관식) 고르기 전용 모델. 문제를 만드는 QUIZ_MODEL 보다 먼저 한 번 부른다.
-#   예) QUIZ_TYPE_MODEL=gemini-3.5-flash-lite,gemma-4-26b-a4b-it
-QUIZ_TYPE_MODELS = _model_list("QUIZ_TYPE_MODEL", "gemini-3.1-flash-lite")
 # 대답 수준 판단 전용 모델. 메시지마다 불리고, 하쿠의 대답과 따로(기다리지 않고) 돈다.
 # 판단 결과는 채팅 화면이 저장하므로, 화면을 옮기기 전에 끝나야 기록된다. 그래서 빠른 모델을 쓴다.
 # (3.1-flash-lite 는 하루 한도를 따로 쓰지만 가끔 1분 넘게 걸려서, 그사이 화면을 옮기면 기록이 사라졌다)
 #   예) LEVEL_MODEL=gemini-3.5-flash-lite,gemma-4-26b-a4b-it
 LEVEL_MODELS = _model_list("LEVEL_MODEL", "gemini-3.5-flash-lite")
 # 정리:  HAKU_MODEL = 하쿠 꼬리질문 / CHECK_MODEL = 정오 판별 / QUIZ_MODEL = 문제 생성
-#        QUIZ_TYPE_MODEL = 문제 유형 고르기 / GRADE_MODEL = 빈칸 주관식 채점 / LEVEL_MODEL = 대답 수준 판단
+#        GRADE_MODEL = 빈칸 주관식 채점 / LEVEL_MODEL = 대답 수준 판단
+#        (문제 유형 고르기는 이제 문제 생성과 한 번에 하므로 QUIZ_TYPE_MODEL 은 쓰지 않는다)
 # 무료 사용량은 모델마다 따로 계산되므로, 서로 다른 모델로 두면 하루에 더 많이 쓸 수 있다.
 
 
@@ -152,24 +150,37 @@ class GradeResult(BaseModel):
     results: list[GradeItem] = Field(description="받은 문제마다 하나씩.")
 
 
-# 문제 유형 고르기 결과 (generate_quiz 가 문제를 만들기 전에 QUIZ_TYPE_MODEL 에게 받는다)
-# Gemini 는 칸을 적힌 순서대로 채우므로, 이유(reason)를 먼저 쓰게 해서 내용을 따져 본 뒤에 유형을 고르게 한다.
-class QuizTypeResult(BaseModel):
-    reason: str = Field(description="이 유형을 고른 이유. 대화 내용을 근거로 짧은 한 문장.")
+# 유형 고르기 + 문제 하나 (generate_quiz 가 유형을 받지 않았을 때. GENERATE_ANY_QUIZ)
+# Gemini 는 칸을 적힌 순서대로 채우므로, 이유(reason)와 유형(type)을 먼저 쓰게 해서 따져 본 뒤에 문제를 만들게 한다.
+# 빈칸 주관식이면 answers 만, 객관식이면 choices 와 answer_index 만 쓴다.
+class AnyQuizItem(BaseModel):
+    reason: str = Field(description="무슨 내용을 왜 이 유형으로 내는지. 대화 내용을 근거로 짧은 한 문장.")
     type: Literal["blank", "choice"] = Field(
-        description="다음 문제의 유형. blank = 빈칸 주관식 (빈칸에 들어갈 말을 직접 쓴다), "
+        description="문제 유형. blank = 빈칸 주관식 (빈칸에 들어갈 말을 직접 쓴다), "
         "choice = 객관식 (보기 중 정답 하나를 고른다)."
     )
+    question: str = Field(
+        description="blank 면 '빈칸에 들어갈 말은?' 뒤에 문장이 오는 형식이고 빈칸은 (    ) 로 표시한다. "
+        "choice 면 물음으로 끝나는 지문."
+    )
+    answers: list[str] = Field(description="blank 일 때 빈칸의 정답들 (빈칸 순서대로, 빈칸 수만큼). choice 면 빈 목록.")
+    choices: list[str] = Field(description="choice 일 때 보기 4개 (정답은 딱 하나). blank 면 빈 목록.")
+    answer_index: int = Field(description="choice 일 때 choices 중 정답의 위치 (0부터). blank 면 -1.")
+
+
+class AnyQuizResult(BaseModel):
+    items: list[AnyQuizItem] = Field(description="문제는 1개. 대화에 학습 내용이 전혀 없을 때만 빈 목록.")
 
 
 # 대답 수준 판단 결과 (judge_level 이 LEVEL_MODEL 에게 받는다)
 # 레벨은 users 의 레벨과 같은 단계: 1 초등 저학년 / 2 초등 고학년 / 3 중학생 / 4 고등학생 / 5 대학생 이상
 # 유형 고르기와 같은 이유로 근거(reason)를 먼저 쓰게 한다.
 class LevelResult(BaseModel):
-    reason: str = Field(description="이 수준으로 판단한 근거. 대답에 쓴 용어와 설명의 깊이를 근거로 짧은 한 문장.")
+    reason: str = Field(description="이 수준으로 판단한 근거. 대답에 쓴 용어와 설명의 깊이를 근거로 짧은 한 문장. "
+                        "맞고 틀림, 하쿠의 질문에 맞는 대답인지는 근거로 쓰지 않는다.")
     is_explanation: bool = Field(
-        description="설명이면 짧아도 true. 질문, 모르겠다는 말, 힌트 요청, 인사, 맞장구처럼 설명이 아니거나, "
-        "색·이름·숫자처럼 한 단어로 답하는 질문에 그 답만 한 경우라 수준을 알 수 없으면 false."
+        description="이유나 과정이 들어 있는 설명이면 짧아도 true. 질문, 모르겠다는 말, 힌트 요청, 인사, 맞장구처럼 설명이 아니거나, "
+        "색·이름·숫자처럼 한 단어로 답하는 질문에 그 답만 한 경우, 사실 하나만 짧게 말해 설명의 깊이를 알 수 없는 경우는 false."
     )
     level: int = Field(
         description="1 초등학교 저학년, 2 초등학교 고학년, 3 중학생, 4 고등학생, 5 대학생 이상. 1~5 중 하나."
@@ -298,7 +309,7 @@ _CALL_LABELS = {
     "CheckResult": "정오 판별",
     "QuizResult": "문제 생성",
     "ChoiceResult": "문제 생성",
-    "QuizTypeResult": "유형 고르기",
+    "AnyQuizResult": "문제 생성",
     "GradeResult": "채점",
     "LevelResult": "수준 판단",
 }
@@ -321,7 +332,7 @@ def _generate_with_models(models, contents, prompt, schema=None, temperature=Non
     한 모델이 HEDGE_AFTER_SECONDS 안에 답하지 않으면 다음 모델에도 같이 요청하고 먼저 온 답을 쓴다. (위 헤징 설명)
     맨 뒤 모델(하나뿐이면 그 모델)은 혼잡하거나 서버 오류가 나면 잠깐 기다렸다가 두 번 더 시도한다. 모두 실패하면 마지막 오류를 그대로 올린다.
     하쿠(HAKU_MODELS), 정오 판별(CHECK_MODELS), 문제 생성(QUIZ_MODELS), 채점(GRADE_MODELS),
-    문제 유형 고르기(QUIZ_TYPE_MODELS), 대답 수준 판단(LEVEL_MODELS) 이 쓴다.
+    대답 수준 판단(LEVEL_MODELS) 이 쓴다.
     """
     def config(timeout):
         json_only = {"response_mime_type": "application/json", "response_schema": schema} if schema else {}
@@ -499,6 +510,8 @@ def _level_from(data):
 # Gemini 가 빈 대답을 돌려줬을 때 하쿠가 대신 하는 말. 캐릭터를 지키고, 정답이나 힌트는 담지 않는다.
 # (예: "네가 알려줄래?" 처럼 역할을 뒤집는 말에 모델이 대답을 비우는 경우가 있었다. 빈 말풍선이 대화에 저장되고 흐름이 한 칸 밀렸다)
 HAKU_EMPTY_FALLBACK = "음… 하쿠가 잘 못 알아들었어. 다시 한 번 설명해 줄래?"
+# 틀린 설명 뒤에 하쿠의 질문을 다시 받지 못했을 때(혼잡 등) 쓰는 문장. 틀린 말을 이어 묻지 않고 다시 설명해 달라고만 한다.
+HAKU_RETHINK_FALLBACK = "어? 나 헷갈려. 방금 그 부분 다시 한 번 생각해서 알려줄래?"
 
 
 def _ask_haku_text(contents, system_instruction):
@@ -553,7 +566,8 @@ def ask_haku():
 
     # 정오 판별을 먼저 다른 일꾼에게 맡겨 두고, 그동안 하쿠를 부른다.
     # 예전에는 판별이 끝나야 하쿠를 불러서, 기다리는 시간이 둘을 더한 만큼이었다.
-    # 지금은 둘 중 오래 걸리는 쪽만큼만 기다린다. (하쿠는 판정을 모르므로 판정을 기다릴 필요가 없다)
+    # 지금은 둘 중 오래 걸리는 쪽만큼만 기다린다. 대부분의 설명은 맞으므로 하쿠의 질문을 그대로 쓴다.
+    # 판별이 "틀림" 이면 그때만 하쿠를 한 번 더 불러서, 틀린 부분을 다시 설명해 달라는 질문으로 바꾼다. (아래)
     check_future = _check_executor.submit(_check, message, history)
 
     # 이전 대화 + 이번 메시지를 순서대로 이어 붙여서 맥락을 유지한다.
@@ -592,6 +606,15 @@ def ask_haku():
     concept = _clean_concept(check.concept)
     if not check.is_correct:
         feedback = check.feedback or "방금 설명에 틀린 부분이 있어요."
+        # 처음 만든 하쿠의 질문은 틀린 말을 믿고 이어 묻는 질문이라(예: '달이 어떻게 판을 끌어당겨?') 버리고,
+        # 사용자가 그 부분을 다시 생각해서 바르게 말하게 하는 질문으로 다시 받는다. (prompts.WRONG_ANSWER_PROMPT)
+        try:
+            question = _ask_haku_text(
+                contents, system_instruction + prompts.WRONG_ANSWER_PROMPT.format(feedback=feedback)
+            )
+        except Exception as e:
+            app.logger.warning("틀린 설명에 대한 하쿠의 질문을 받지 못해서 기본 문장을 씀: %s", e)
+            question = HAKU_RETHINK_FALLBACK
         return jsonify(ok=True, question=question, is_correct=False, feedback=feedback, concept=concept)
     return jsonify(ok=True, question=question, is_correct=True, concept=concept)
 
@@ -733,55 +756,24 @@ def _choice_item(question, choices, answer_index):
     return {"type": "choice", "question": question, "choices": choices, "answers": [answer]}
 
 
-def _fallback_quiz_type(previous):
-    """유형 고르기가 실패했을 때 쓸 유형: 이미 낸 문제 중 더 적게 나온 유형. (같으면 객관식)
-
-    이미 낸 문제의 유형은 지문으로 안다. 빈칸 표시 (    ) 가 있으면 빈칸 주관식, 없으면 객관식.
-    """
-    blanks = sum(1 for q in previous if BLANK_PATTERN.search(q))
-    return "blank" if blanks < len(previous) - blanks else "choice"
-
-
-def _choose_quiz_type(history, previous):
-    """다음 문제를 빈칸 주관식(blank) / 객관식(choice) 중 어느 유형으로 낼지 QUIZ_TYPE_MODEL 에게 고르게 한다.
-
-    문제를 만드는 호출과 나눈 이유: 유형 고르기 프롬프트(CHOOSE_QUIZ_TYPE)와 문제 프롬프트를 따로 다듬으려고.
-    고르기에 실패해도(혼잡, 사용량 초과 등) 퀴즈가 막히지 않게, 이미 낸 문제 중 더 적게 나온 유형으로 정한다.
-    """
-    contents = _history_to_contents(history, include_system=True, limit=QUIZ_HISTORY_LIMIT)
-    request_text = "지금까지 대화로 다음 시험 문제의 유형을 골라줘."
-    if previous:
-        request_text += "\n아래는 이미 낸 문제야. ([ ] 안은 그 문제의 유형)\n" + "\n".join(
-            f"- [{'빈칸 주관식' if BLANK_PATTERN.search(q) else '객관식'}] {q}" for q in previous
-        )
-    contents.append(types.Content(role="user", parts=[types.Part(text=request_text)]))
-
-    try:
-        # prompts.py 의 유형 고르기 프롬프트
-        result, _ = _generate_with_models(QUIZ_TYPE_MODELS, contents, prompts.CHOOSE_QUIZ_TYPE, QuizTypeResult)
-    except Exception as e:
-        fallback = _fallback_quiz_type(previous)
-        app.logger.warning("문제 유형을 고르지 못해서 %s 로 정함: %s", fallback, e)
-        return fallback
-
-    app.logger.info("문제 유형: %s (%s)", result.type, result.reason)
-    return result.type
-
-
 # 문제를 만들 때 "이미 낸 문제" 로 보내는 최대 개수
 PREVIOUS_LIMIT = 30
+
+
+# 시험지 문제를 집중해서 낼 개념 이름(focus)의 최대 길이. quiz.js 의 FOCUS_MAX_LENGTH 와 같은 값.
+FOCUS_MAX_CHARS = 50
 
 
 @app.post("/generate-quiz")
 def generate_quiz():
     """지금까지의 대화로 시험지 문제를 하나 만든다. [퀴즈 풀기] 를 눌렀을 때 호출된다.
 
-    받는 것:     {history, previous?, type?, level?}  (previous = 이미 낸 문제의 지문들, level = 사용자 수준 1~5)
+    받는 것:     {history, previous?, type?, level?, focus?}  (previous = 이미 낸 문제의 지문들, level = 사용자 수준 1~5)
         level 을 보내면 수준이 높을수록 더 어려운 문제를 낸다. (QUIZ_LEVEL_PROMPT)
-        type 을 안 보내면(지금의 quiz.js) 두 단계로 만든다.
-          ① _choose_quiz_type(): QUIZ_TYPE_MODEL 이 대화 내용을 보고 빈칸 주관식 / 객관식 중 더 맞는 유형을 고른다.
-          ② QUIZ_MODELS 가 (앞에서부터 차례로) 고른 유형의 프롬프트(GENERATE_QUIZ / GENERATE_CHOICE_QUIZ)로 문제를 만든다.
-        type 에 "blank" | "choice" 를 보내면 ① 없이 그 유형으로만 만든다. (예전 방식. 옛 화면이 보내도 동작하게 남겨 둔다)
+        focus(개념 이름)를 보내면 그 개념을 묻는 문제를 낸다. (프로필의 "다시 볼 개념" 에서 시험지를 열었을 때)
+        type 을 안 보내면(지금의 quiz.js) QUIZ_MODELS 가 한 번의 호출로 빈칸 주관식 / 객관식 중 더 맞는 유형을 고르고
+        그 유형으로 문제를 만든다. (GENERATE_ANY_QUIZ. 예전에는 유형 고르기를 따로 불러서 1초 남짓 더 걸렸다)
+        type 에 "blank" | "choice" 를 보내면 그 유형으로만 만든다. (GENERATE_QUIZ / GENERATE_CHOICE_QUIZ)
     돌려주는 것: {ok: true, items: [{type, question: "...", answers: ["...", ...], choices?: [...]}]}  (문제는 최대 1개)
         type 이 "choice"(객관식)면 choices 에 보기들이 오고, answers 에는 정답 보기 1개만 담긴다.
         대화에 문제로 낼 내용이 없으면 items 가 빈 목록이고, Gemini 가 깨진 문제를 주면 ok: false 다.
@@ -802,26 +794,35 @@ def generate_quiz():
     # 이미 낸 문제는 최근 PREVIOUS_LIMIT 개만 보낸다. (시험지가 아주 길어져도 요청이 끝없이 커지지 않게)
     previous = [q.strip()[:MAX_MESSAGE_CHARS] for q in previous if isinstance(q, str) and q.strip()][-PREVIOUS_LIMIT:]
 
-    # ① 유형: 정해서 보냈으면 그대로, 안 보냈으면(이상한 값 포함) Gemini 에게 먼저 고르게 한다.
+    # 유형: 정해서 보냈으면 그대로, 안 보냈으면(이상한 값 포함) None → 문제를 만들면서 Gemini 가 고른다.
     quiz_type = data.get("type")
     if quiz_type not in ("blank", "choice"):
-        quiz_type = _choose_quiz_type(history, previous)
+        quiz_type = None
 
     # 대화가 하쿠(model) 의 말로 끝나면 Gemini 가 "무엇을 하라는 건지" 모르므로
     # 마지막에 사용자 요청 한 줄을 붙인다.
     request_text = "지금까지 대화로 시험지를 만들어줘."
+    focus = data.get("focus")
+    focus = focus.strip()[:FOCUS_MAX_CHARS] if isinstance(focus, str) else ""
+    if focus:
+        request_text += (
+            f"\n이번 문제는 '{focus}' 개념을 묻는 문제로 만들어줘. 사용자가 이 개념을 어려워해서 복습하려는 거야. "
+            "대화에서 이 개념이 나온 부분을 바탕으로 만들고, 대화에 이 개념이 없으면 대화의 다른 내용으로 만들어줘."
+        )
     if previous:
         request_text += (
-            "\n아래는 이미 낸 문제야. 이 문제들과 겹치지 않게, 대화의 다른 내용으로 새 문제를 만들어줘.\n"
-            + "\n".join(f"- {q}" for q in previous)
+            "\n아래는 이미 낸 문제야. ([ ] 안은 그 문제의 유형) 이 문제들과 겹치지 않게, 대화의 다른 내용으로 새 문제를 만들어줘.\n"
+            + "\n".join(f"- [{'빈칸 주관식' if BLANK_PATTERN.search(q) else '객관식'}] {q}" for q in previous)
         )
     contents.append(types.Content(role="user", parts=[types.Part(text=request_text)]))
 
-    # ② 고른 유형의 프롬프트와 응답 형식으로 문제를 만든다.
+    # 유형에 맞는 프롬프트와 응답 형식으로 문제를 만든다. 유형이 없으면 고르기와 만들기를 한 번에.
     if quiz_type == "choice":
         prompt, schema = prompts.GENERATE_CHOICE_QUIZ, ChoiceResult
-    else:
+    elif quiz_type == "blank":
         prompt, schema = prompts.GENERATE_QUIZ, QuizResult
+    else:
+        prompt, schema = prompts.GENERATE_ANY_QUIZ, AnyQuizResult
     # 사용자 수준을 보냈으면 그 수준에 맞는 난이도로 만들게 한다. (높을수록 어렵게)
     level = _level_from(data)
     if level:
@@ -840,6 +841,9 @@ def generate_quiz():
     if not result.items:
         return jsonify(ok=True, items=[], **notice)
     item = result.items[0]
+    if quiz_type is None:
+        quiz_type = item.type
+        app.logger.info("문제 유형: %s (%s)", item.type, item.reason)
 
     try:
         if quiz_type == "choice":

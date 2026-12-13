@@ -1,6 +1,7 @@
 """Sensei 백엔드 (Flask + Gemini).
 
-주소는 5개다.
+주소는 6개다.
+    GET  /               서버가 켜져 있는지 확인 (배포 확인용. Gemini 를 부르지 않는다)
     POST /ask-haku       사용자의 설명 → 하쿠의 꼬리질문 + 정오 판별·대답 수준 (둘을 동시에 부른다)
     POST /check-system   정오 판별만 따로
     POST /generate-quiz  지금까지의 대화 → 문제 1개 (빈칸 또는 객관식)
@@ -32,8 +33,16 @@ from google.genai import types
 from flask_cors import CORS
 from pydantic import BaseModel, Field
 
-import backend.prompts as prompts
-import backend.security as security
+# 저장소 맨 위에서 실행할 때(python -m backend.app, gunicorn backend.app:app, 테스트)는 backend 패키지로,
+# Vercel 처럼 backend 폴더가 프로젝트 맨 위일 때는 같은 폴더의 파일로 불러온다. (DEPLOY.md)
+try:
+    import backend.prompts as prompts
+    import backend.security as security
+except ModuleNotFoundError as e:
+    if e.name != "backend":
+        raise
+    import prompts
+    import security
 
 
 # ─────────────────────────────────────────────
@@ -896,6 +905,21 @@ def replace_quota_error(response):
 # ─────────────────────────────────────────────
 # 그 밖의 주소
 # ─────────────────────────────────────────────
+@app.get("/")
+def health():
+    """서버가 켜져 있는지 확인하는 주소. 배포한 뒤 브라우저로 열어 보면 된다. (DEPLOY.md)
+    Gemini 를 부르지 않고 로그인도 필요 없다. 비밀 값은 돌려주지 않고, 설정이 되어 있는지만 알려 준다.
+    """
+    return jsonify(
+        ok=True,
+        service="sensei-backend",
+        gemini_key=bool(os.getenv("GEMINI_API_KEY")),
+        supabase=bool(os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_ANON_KEY")),
+        auth_disabled=security.auth_disabled(),
+        frontend_origins=security.allowed_origins(),
+    )
+
+
 @app.post("/check-system")
 def check_system():
     """정오 판별만 따로 해보고 싶을 때 쓰는 주소. (채팅에서는 위의 ask_haku 가 하쿠와 동시에 판별한다)

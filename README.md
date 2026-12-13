@@ -38,3 +38,8 @@ http://localhost:8000/src/pages/index.html
 
 `127.0.0.1` 이 아니라 `localhost` 로 여세요. 로그인 상태는 주소별로 따로 저장되고,
 Google Cloud 에 등록한 주소(승인된 자바스크립트 원본)도 `localhost` 기준입니다.
+
+## 3. 테스트와 배포
+
+- 백엔드 자동 테스트: `tests/README.md` (`python -m pytest`)
+- Vercel 배포: `DEPLOY.md`

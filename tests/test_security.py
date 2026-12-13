@@ -143,3 +143,14 @@ def test_사용량_초과_오류는_짧은_안내로_바꾼다(client, fake_gemi
     res = post(client, GOOD)
     assert res.status_code == 429
     assert res.get_json() == {"ok": False, "error": A.QUOTA_MESSAGE}
+
+
+def test_서버_확인_주소는_로그인_없이_열리고_비밀_값은_주지_않는다(client, monkeypatch, fake_gemini):
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-key")
+    res = client.get("/")
+    body = res.get_json()
+    assert res.status_code == 200
+    assert body["ok"] is True and body["gemini_key"] is True and body["supabase"] is True
+    assert body["auth_disabled"] is False
+    assert "secret-key" not in res.get_data(as_text=True)
+    assert fake_gemini.calls == []

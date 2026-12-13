@@ -34,7 +34,9 @@ const TOPIC_INPUT_MAX = 20;
 
 function sessionCard(session, isActive) {
   const topic = escapeHtml(session.topic || "제목 없는 주제");
-  const meta = `${relativeDay(session.updatedAt)} · 대화 ${session.messages.length}회`;
+  // 대화 횟수 = 내가 말한 횟수. (하쿠의 대답, 정오 판별 알림, 힌트까지 세면 실제보다 두세 배 많아 보인다)
+  const turns = session.messages.filter((m) => m.role === "user").length;
+  const meta = `${relativeDay(session.updatedAt)} · 대화 ${turns}회`;
   const statusLabel = isActive ? "진행 중" : "완료";
   const statusClass = isActive ? "status status--active" : "status";
   const cardClass = isActive ? "session card card--tinted" : "session card";

@@ -276,7 +276,8 @@ function renderGaps(gaps) {
   gapEmptyEl.hidden = gaps.length > 0;
   gapListEl.innerHTML = gaps
     .map((gap, i) => {
-      const meta = [gap.wrong > 0 ? `틀림 ${gap.wrong}번` : "", gap.easy > 0 ? `더 쉽게 ${gap.easy}번` : ""]
+      // easy = [더 쉽게] 와 [모르겠어] 를 누른 횟수를 합친 것이라 "막힘" 으로 보여준다.
+      const meta = [gap.wrong > 0 ? `틀림 ${gap.wrong}번` : "", gap.easy > 0 ? `막힘 ${gap.easy}번` : ""]
         .filter(Boolean)
         .join(" · ");
       const body = `

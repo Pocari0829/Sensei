@@ -78,6 +78,8 @@ function toSession(row) {
 
 // 학습과 상관없는 말(예: "히히 똥")에 붙는 경고. haku_log 에 {role: "system", kind: OFF_TOPIC, text} 로 저장된다.
 export const OFF_TOPIC = "off-topic";
+// [모르겠어] 버튼에 대한 힌트. haku_log 에 {role: "system", kind: HINT, text} 로 저장된다. (보통 시스템 알림으로 보여준다)
+export const HINT = "hint";
 
 /** 경고가 붙은 사용자 말인지. (바로 다음 메시지가 학습과 상관없다는 경고) */
 export function isOffTopicAt(messages, i) {
@@ -87,10 +89,11 @@ export function isOffTopicAt(messages, i) {
 /**
  * Gemini(하쿠 / 문제 생성)에게 보낼 대화 기록 [{role, text}].
  * 학습과 상관없는 말과 그 경고는 뺀다. (하쿠가 "똥이 뭐야?" 라고 묻거나, 그걸로 문제를 내지 않게)
+ * 힌트도 뺀다. (하쿠는 힌트를 모르고, 문제 생성이 힌트를 "틀린 설명 알림" 으로 오해하지 않게)
  */
 export function messagesForAI(messages) {
   return messages
-    .filter((m, i) => m.kind !== OFF_TOPIC && !isOffTopicAt(messages, i))
+    .filter((m, i) => m.kind !== OFF_TOPIC && m.kind !== HINT && !isOffTopicAt(messages, i))
     .map((m) => ({ role: m.role, text: m.text }));
 }
 
@@ -425,7 +428,7 @@ function today() {
 /**
  * 모르는 개념을 기록한다. 개념 이름은 정오 판별이 알려준 개념이다. (못 받았으면 chat.js 가 세션 주제를 넘긴다)
  *   kind = "wrong" → 정오 판별에서 틀림       (occurrence +1)
- *   kind = "easy"  → "더 쉽게" 버튼을 누름   (easy_btn_count +1)
+ *   kind = "easy"  → "더 쉽게" 나 "모르겠어" 버튼을 누름   (easy_btn_count +1. 프로필에는 "막힘 N번" 으로 보인다)
  * 같은 사람의 같은 개념은 한 행에 횟수를 쌓고, 마지막으로 나온 날짜(last_seen)를 오늘로 바꾼다.
  */
 export async function recordGap(concept, kind) {

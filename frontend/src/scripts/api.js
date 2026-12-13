@@ -43,12 +43,12 @@ async function authHeaders() {
  *   is_correct 가 false 면 feedback 이 정오 판별 알림이다. (하쿠의 말이 아니라 "시스템 알림" 박스에 띄운다)
  *   멈추기로 취소됐으면 aborted: true 다. (오류가 아니므로 알림을 띄우지 않는다)
  */
-export async function askHaku(message, history = [], nickname = null, { signal, level = null, easier = false } = {}) {
+export async function askHaku(message, history = [], nickname = null, { signal, level = null, easier = false, hint = false } = {}) {
   try {
     const res = await fetch(`${API_BASE}/ask-haku`, {
       method: "POST",
       headers: await authHeaders(),
-      body: JSON.stringify({ message, history, nickname, level, easier }),
+      body: JSON.stringify({ message, history, nickname, level, easier, hint }),
       signal,
     });
 

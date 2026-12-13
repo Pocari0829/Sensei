@@ -121,12 +121,13 @@ function wrongAlert(text) {
  *   user   → 사용자 말풍선
  *   system → 정오 판별 알림 (어디가 틀렸는지 짚는 빨간 박스)
  *            kind 가 OFF_TOPIC 이면 학습과 상관없는 말에 대한 경고 (보통 시스템 알림 박스)
+ *            kind 가 HINT 이면 [모르겠어] 에 대한 힌트 (보통 시스템 알림 박스)
  *   check  → 예전 방식의 정오 판별 알림 ("틀렸어요." 만 저장된 대화). system 과 똑같이 그린다.
  *   sensei → 하쿠 말풍선
  */
 function renderMessage(m) {
   if (m.role === "user") return bubbleRowUser(m.text);
-  if (m.kind === store.OFF_TOPIC) return systemAlert(m.text);
+  if (m.kind === store.OFF_TOPIC || m.kind === store.HINT) return systemAlert(m.text);
   if (m.role === "system" || m.role === "check") return wrongAlert(m.text);
   return bubbleRowSensei(m.text);
 }
@@ -188,8 +189,10 @@ function renderStage(messages) {
 
   const feedback = turn.find((m) => m.role === "system" || m.role === "check");
   const offTopic = feedback?.kind === store.OFF_TOPIC;
+  // 힌트는 틀렸다는 뜻이 아니므로 빨간 박스가 아니라 보통 시스템 알림으로 보여준다.
+  const isHint = feedback?.kind === store.HINT;
   if (feedback && !waiting) {
-    stageFeedback.innerHTML = offTopic ? systemAlert(feedback.text) : wrongAlert(feedback.text);
+    stageFeedback.innerHTML = offTopic || isHint ? systemAlert(feedback.text) : wrongAlert(feedback.text);
     stageFeedback.hidden = false;
   }
 
@@ -447,10 +450,30 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
     composerInput.focus();
   };
 
-  // [멈추기]로 취소됐으면: 캐릭터 화면의 "..." 를 원래 모습(직전 하쿠의 말)으로 되돌리고 끝낸다.
-  // 보낸 말은 이미 저장돼 있으면 대화에 그대로 남는다. 늦게 오는 대답은 받지 않는다 (요청 자체를 취소했다).
+  // 이번에 보낸 사용자 말과 그 말이 들어간 세션. [멈추기] 를 누르면 이 말을 대화에서 뺀다. (아래 stopIfAborted)
+  let sentMessage = null;
+  let sentSession = null;
+
+  // [멈추기]로 취소됐으면: 보낸 말을 "안 보낸 것" 으로 되돌리고 끝낸다.
+  //   예전에는 멈춘 말이 대화에 남아서 설명 횟수에 들어가고, 다음 말을 보내면 하쿠가 멈춘 말에 대답했다.
+  //   그래서 멈춘 말은 대화와 DB 에서 빼고, 직접 쓴 말이면 입력칸에 되돌려 놓는다. (버튼으로 보낸 말은 되돌리지 않는다)
+  //   캐릭터 화면의 "..." 는 원래 모습(직전 하쿠의 말)으로 되돌린다. 늦게 오는 대답은 받지 않는다 (요청 자체를 취소했다).
   const stopIfAborted = () => {
     if (!controller.signal.aborted) return false;
+    if (sentMessage && sentSession?.messages.at(-1) === sentMessage) {
+      sentSession.messages.pop();
+      // 첫 말이었으면 그 말로 지은 주제 이름도 지운다. (다음에 보내는 첫 말로 다시 짓는다)
+      if (sentSession.messages.length === 0) sentSession.topic = null;
+      const typedByUser = text !== EASIER_MESSAGE && text !== DONT_KNOW_MESSAGE;
+      if (typedByUser && !composerInput.value.trim()) composerInput.value = text;
+      render();
+      // 저장이 끝난 뒤에 다음 말을 보낼 수 있게 한다. (바로 보내면 두 저장의 순서가 뒤바뀌어 새 말이 지워질 수 있다)
+      store
+        .saveSession(sentSession)
+        .catch((err) => console.warn("멈춘 말을 대화에서 빼지 못했어요:", err))
+        .finally(finish);
+      return true;
+    }
     render();
     finish();
     return true;
@@ -488,6 +511,8 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
     stopWithAlert(`메시지를 저장하지 못했어요. 다시 보내주세요. (${err.message})`);
     return;
   }
+  sentMessage = session.messages.at(-1);
+  sentSession = session;
   render();
   if (stopIfAborted()) return;
 
@@ -504,6 +529,7 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
     signal: controller.signal,
     level,
     easier: text === EASIER_MESSAGE,
+    hint: text === DONT_KNOW_MESSAGE,
   });
   clearTimeout(slowTimer);
   if (alertBanner.textContent.includes(SLOW_REPLY_MESSAGE)) hideAlert();
@@ -532,6 +558,10 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
     const isWrong = result.is_correct === false;
     if (isWrong) {
       session.messages.push({ role: "system", text: result.feedback, ts: Date.now() });
+    }
+    // [모르겠어] 에 대한 힌트가 왔으면 하쿠의 대답 앞에 "시스템 알림" 으로 끼워 넣는다. (사용자 말 → 힌트 → 하쿠)
+    if (result.hint) {
+      session.messages.push({ role: "system", kind: store.HINT, text: `힌트: ${result.hint}`, ts: Date.now() });
     }
 
     let saveError = null;
@@ -634,7 +664,17 @@ easierBtn.addEventListener("click", () => {
     .catch((err) => console.warn("수준을 낮추지 못했어요:", err));
   sendMessage(EASIER_MESSAGE, { skipLevel: true });
 });
-dontKnowBtn.addEventListener("click", () => sendMessage(DONT_KNOW_MESSAGE, { skipLevel: true }));
+dontKnowBtn.addEventListener("click", () => {
+  if (isSending) return;
+  // "모르겠어" 를 눌렀다 = 방금 다루던 개념에서 막혔다. [더 쉽게] 와 똑같이 모르는 개념에 기록한다. (프로필의 "막힘 N번")
+  const concept = lastConcept(activeSession);
+  if (concept) {
+    store
+      .recordGap(concept, "easy")
+      .catch((err) => console.warn("모르는 개념을 저장하지 못했어요:", err));
+  }
+  sendMessage(DONT_KNOW_MESSAGE, { skipLevel: true });
+});
 
 // ─────────────────────────────────────────────
 // 퀴즈 미리 만들기

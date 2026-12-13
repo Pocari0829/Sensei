@@ -11,7 +11,7 @@
 
 요청 제한 (check_rate_limit)
     사용자마다 1분에 RATE_LIMIT_PER_MINUTE 번, 하루(24시간)에 RATE_LIMIT_PER_DAY 번까지.
-    메시지 하나를 보내면 /ask-haku 와 /judge-level 두 번이 불린다는 점을 생각해서 정한다.
+    메시지 하나를 보내면 /ask-haku 가 한 번 불린다. (대답 수준도 여기서 같이 받는다. 예전에는 /judge-level 까지 두 번)
     기록은 서버 메모리에만 있다. 서버를 다시 켜면 비워지고, gunicorn 일꾼(worker)이 여러 개면 일꾼마다 따로 센다.
     (지금 Procfile 은 일꾼 1개. 일꾼을 늘리거나 서버를 여러 대 쓰면 Redis 같은 공용 저장소로 옮길 것)
 

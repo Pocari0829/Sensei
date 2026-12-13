@@ -1,11 +1,11 @@
 """Sensei 백엔드 (Flask + Gemini).
 
 주소는 5개다.
-    POST /ask-haku       사용자의 설명 → 하쿠의 꼬리질문 + 정오 판별 (둘을 동시에 부른다)
+    POST /ask-haku       사용자의 설명 → 하쿠의 꼬리질문 + 정오 판별·대답 수준 (둘을 동시에 부른다)
     POST /check-system   정오 판별만 따로
     POST /generate-quiz  지금까지의 대화 → 문제 1개 (빈칸 또는 객관식)
     POST /grade-quiz     빈칸 주관식 답 → 맞았는지 (표기만 다른 답도 정답으로)
-    POST /judge-level    사용자의 대답 하나 → 어느 학교급 수준의 설명인지 (레벨 1~5)
+    POST /judge-level    사용자의 대답 하나 → 어느 학교급 수준의 설명인지 (레벨 1~5). 채팅은 이제 /ask-haku 에서 같이 받는다
 
 /ask-haku 로 메시지가 오면 아래 순서로 지나간다. 이 파일도 같은 순서로 적혀 있다.
     1) ask_haku()             정오 판별(_check)과 하쿠의 꼬리질문을 동시에 부른다. (하쿠는 판정을 모르므로 기다릴 필요가 없다)
@@ -112,6 +112,21 @@ class CheckResult(BaseModel):
     feedback: str = Field(
         description="is_correct 가 false 일 때 어디가 틀렸는지 짧게 짚는 한두 문장. 정답은 알려주지 않는다. true 면 빈 문자열."
     )
+    # 아래 셋은 대답 수준 판단. 예전에는 /judge-level 이 따로 Gemini 를 불렀는데, 보내는 내용(하쿠의 질문 + 사용자의 설명)이
+    # 정오 판별과 똑같아서 한 번에 받는다. (메시지 하나에 Gemini 3번 → 2번) 설명은 LevelResult 와 같다.
+    # 근거(level_reason)를 먼저 쓰게 해서 따져 본 뒤에 수준을 정하게 한다.
+    level_reason: str = Field(
+        description="설명 수준을 이렇게 판단한 근거. 대답에 쓴 용어와 설명의 깊이를 근거로 짧은 한 문장. "
+        "맞고 틀림, 하쿠의 질문에 맞는 대답인지는 근거로 쓰지 않는다."
+    )
+    is_explanation: bool = Field(
+        description="이유나 과정이 들어 있는 설명이면 짧아도 true. 질문, 모르겠다는 말, 힌트 요청, 인사, 맞장구처럼 설명이 아니거나, "
+        "색·이름·숫자처럼 한 단어로 답하는 질문에 그 답만 한 경우, 사실 하나만 짧게 말해 설명의 깊이를 알 수 없는 경우는 false."
+    )
+    level: int = Field(
+        description="설명 수준. 1 초등학교 저학년, 2 초등학교 고학년, 3 중학생, 4 고등학생, 5 대학생 이상. 1~5 중 하나. "
+        "틀린 내용이 있어도 그 이유로 낮추지 않는다."
+    )
 
 
 # 문제 하나
@@ -172,7 +187,8 @@ class AnyQuizResult(BaseModel):
     items: list[AnyQuizItem] = Field(description="문제는 1개. 대화에 학습 내용이 전혀 없을 때만 빈 목록.")
 
 
-# 대답 수준 판단 결과 (judge_level 이 LEVEL_MODEL 에게 받는다)
+# 대답 수준 판단 결과 (/judge-level 이 LEVEL_MODEL 에게 받는다)
+# 채팅은 이제 정오 판별(CheckResult)에서 수준도 같이 받으므로 이 주소를 부르지 않는다. 따로 시험해 볼 때만 쓴다.
 # 레벨은 users 의 레벨과 같은 단계: 1 초등 저학년 / 2 초등 고학년 / 3 중학생 / 4 고등학생 / 5 대학생 이상
 # 유형 고르기와 같은 이유로 근거(reason)를 먼저 쓰게 한다.
 class LevelResult(BaseModel):
@@ -286,6 +302,12 @@ def _generate_with_retry(attempts=3, **kwargs):
 # 하루 한도는 미국 서부 시간 자정에 풀리는데 정확한 시각을 따지지 않고, 한 시간마다 한 번씩만 다시 확인한다.
 _day_exhausted_until = {}
 DAY_EXHAUSTED_SKIP_SECONDS = 60 * 60
+# 응답 시간 초과(504 DEADLINE_EXCEEDED, 타임아웃)로 실패한 모델은 한동안 뒤로 미룬다. (건너뛰지는 않는다)
+# 혼잡한 시간에는 같은 모델이 연달아 멈춰서, 매번 그 모델부터 부르면 헤징을 기다리느라 20초 넘게 걸리고 사용량도 버렸다.
+#   예) 2026-12-13 문제 생성: 3.5-flash, 3.6-flash 가 둘 다 24초 뒤 504 → 세 번째 모델이 16초에 시작해서 23.7초.
+# 뒤로 미루면 다음 요청은 응답하는 모델부터 불러서 평소처럼 한 번에 끝난다.
+_slow_until = {}
+SLOW_MODEL_SKIP_SECONDS = 10 * 60
 
 
 # 헤징(먼저 온 답 쓰기): 앞 모델이 HEDGE_AFTER_SECONDS 안에 답하지 않으면, 끝까지(최대 25초) 기다리지 않고
@@ -295,9 +317,17 @@ DAY_EXHAUSTED_SKIP_SECONDS = 60 * 60
 #   느린 모델의 요청은 취소되지 않고 끝까지 간다. 그래서 헤징이 일어난 만큼은 Gemini 사용량이 조금 늘어난다.
 # 목표: 사용자가 15초 안에 답을 받는다. (넘으면 화면이 "조금만 더 기다려 주세요" 를 띄운다. chat.js / quiz.js 의 SLOW_NOTICE_MS)
 #   예전(8초, 둘까지)에는 앞의 두 모델이 함께 멈추면 세 번째 모델이 24초 뒤에야 시작돼서 30초 넘게 걸렸다.
-#   지금은 5초마다 다음 모델을 더 불러서(셋까지) 0초, 5초, 10초에 시작한다. 세 번째 모델이 보통 5초 안팎이면 15초 안에 끝난다.
+#   지금은 HEDGE_AFTER_SECONDS 뒤에 다음 모델을, 그 1초 뒤(SECOND_HEDGE_GAP_SECONDS)에 하나 더 불러서(셋까지) 0초, 5초, 6초에 시작한다.
+#   (문제 생성·채점은 0초, 6초, 7초) 시간 초과로 실패한 모델은 _slow_until 로 한동안 뒤로 미룬다.
 #   평소(하쿠·정오 판별은 1~2초, 문제 생성은 3~6초)에는 첫 모델이 먼저 답하므로 헤징이 거의 일어나지 않는다.
 HEDGE_AFTER_SECONDS = float(os.getenv("HEDGE_AFTER_SECONDS", "5"))
+# 문제 생성과 채점은 평소에도 4~6초가 걸려서, 5초에 헤징하면 멀쩡한 요청인데도 자주 다음 모델을 같이 불렀다. (사용량 2배)
+# 그래서 이 둘은 조금 더(6초) 기다렸다가 헤징한다. (서버 기록: 문제 생성 gemini-3.5-flash 4.1~5.7초, 채점 2.3~3.6초)
+SLOW_CALL_HEDGE_AFTER_SECONDS = float(os.getenv("SLOW_CALL_HEDGE_AFTER_SECONDS", "6"))
+# 첫 헤징 뒤, 그다음 모델은 이만큼만 더 기다렸다가 부른다. 앞의 두 모델이 함께 멈춘 혼잡한 때에도 15초 안에 끝내려고.
+#   문제 생성: 0초, 6초, 7초에 시작 → 세 번째 모델이 7~8초 걸려도 15초 안. (예전 8초·16초 간격에서는 23.7초가 걸렸다)
+#   평소처럼 첫 모델이 6초 안에 답하면 한 번만 부른다. 6~7초 사이에 답하면 두 번.
+SECOND_HEDGE_GAP_SECONDS = 1.0
 # 동시에 기다리는 모델 수의 상한. 셋까지. (더 늘리면 혼잡할 때 사용량만 늘고 빨라지지는 않는다)
 MAX_PARALLEL_MODELS = 3
 _gemini_executor = ThreadPoolExecutor(max_workers=16)
@@ -329,7 +359,7 @@ def _log_call(label, model, ok, seconds, error=None):
         app.logger.info("[Gemini] %s %s 실패 %.1f초 (%s)", label, model, seconds, str(error)[:120])
 
 
-def _generate_with_models(models, contents, prompt, schema=None, temperature=None):
+def _generate_with_models(models, contents, prompt, schema=None, temperature=None, hedge_after=None):
     """models 를 앞에서부터 시도해서 schema 모양의 답을 받는다. 돌려주는 것: (결과, 맨 뒤 모델로 받았는지).
     schema 가 None 이면 JSON 이 아니라 그냥 글(res.text)을 받는다. (하쿠)
 
@@ -352,11 +382,16 @@ def _generate_with_models(models, contents, prompt, schema=None, temperature=Non
         return _parse(res, schema) if schema else res.text
 
     label = _CALL_LABELS.get(getattr(schema, "__name__", ""), "하쿠" if schema is None else "Gemini")
+    # 헤징까지 기다리는 시간. 따로 주지 않으면 HEDGE_AFTER_SECONDS. (문제 생성·채점은 SLOW_CALL_HEDGE_AFTER_SECONDS)
+    hedge_seconds = HEDGE_AFTER_SECONDS if hedge_after is None else hedge_after
 
     # 오늘 사용량을 다 쓴 모델은 한동안 건너뛴다. (부를 때마다 0.5초씩 버리고 실패하므로)
     # 단, 맨 뒤 모델은 넘어갈 곳이 없으므로 건너뛰지 않는다.
+    # 최근에 시간 초과로 실패한 모델(_slow_until)은 지금 응답하는 모델들 뒤로 미룬다. 순서만 바꾸고 빼지는 않는다.
     now = time.time()
-    tries = [m for m in models[:-1] if _day_exhausted_until.get(m, 0) <= now] + models[-1:]
+    usable = [m for m in models[:-1] if _day_exhausted_until.get(m, 0) <= now]
+    fast = [m for m in usable if _slow_until.get(m, 0) <= now]
+    tries = fast + [m for m in usable if m not in fast] + models[-1:]
 
     def attempt(i, model):
         """한 모델에 요청한다. 다른 일꾼(스레드)에서 돈다. 돌려주는 것: (결과, 맨 뒤 모델인지)"""
@@ -375,6 +410,8 @@ def _generate_with_models(models, contents, prompt, schema=None, temperature=Non
         except Exception as e:
             if "PerDay" in str(e):
                 _day_exhausted_until[model] = time.time() + DAY_EXHAUSTED_SKIP_SECONDS
+            if _is_timeout_error(e):
+                _slow_until[model] = time.time() + SLOW_MODEL_SKIP_SECONDS
             _log_call(label, model, False, time.time() - started, e)
             raise
         _log_call(label, model, True, time.time() - started)
@@ -392,23 +429,30 @@ def _generate_with_models(models, contents, prompt, schema=None, temperature=Non
 
     launch()
     while running:
-        can_hedge = HEDGE_AFTER_SECONDS > 0 and next_index < len(tries) and len(running) < MAX_PARALLEL_MODELS
-        done, _ = wait(running, timeout=HEDGE_AFTER_SECONDS if can_hedge else None, return_when=FIRST_COMPLETED)
+        can_hedge = hedge_seconds > 0 and next_index < len(tries) and len(running) < MAX_PARALLEL_MODELS
+        # 첫 헤징은 hedge_seconds 를 기다리고, 그 뒤로는 SECOND_HEDGE_GAP_SECONDS 만 기다린다. (이미 첫 모델이 멈춰 있으면 혼잡한 때라서)
+        wait_seconds = hedge_seconds if len(running) < 2 else SECOND_HEDGE_GAP_SECONDS
+        done, _ = wait(running, timeout=wait_seconds if can_hedge else None, return_when=FIRST_COMPLETED)
 
         if not done:
             # 정해진 시간 안에 아무도 답하지 않았다 → 기다리던 모델은 그대로 두고 다음 모델도 같이 부른다.
             if GEMINI_TIMING_LOG:
                 app.logger.info(
                     "[Gemini] %s %s 가 %g초 넘게 답이 없어 %s 도 같이 요청",
-                    label, "/".join(running.values()), HEDGE_AFTER_SECONDS, tries[next_index],
+                    label, "/".join(running.values()), wait_seconds, tries[next_index],
                 )
             launch()
             continue
 
         for future in done:
-            running.pop(future)
+            winner = running.pop(future)
             try:
                 value, is_last = future.result()
+                # 먼저 불렀는데 아직 답하지 않은 모델은 멈춘 것으로 보고 한동안 뒤로 미룬다. (_slow_until)
+                # 시간 초과(504)는 24초 뒤에야 와서, 그 전에 오는 다음 요청도 멈춘 모델부터 부르게 되기 때문이다.
+                for other in running.values():
+                    if tries.index(other) < tries.index(winner):
+                        _slow_until[other] = time.time() + SLOW_MODEL_SKIP_SECONDS
                 return value, is_last and len(models) > 1
             except Exception as e:
                 last_error = e
@@ -423,6 +467,12 @@ def _generate_with_models(models, contents, prompt, schema=None, temperature=Non
 
 # Gemini 무료 사용량을 다 썼을 때 화면에 보여줄 문구.
 QUOTA_MESSAGE = "오늘 Gemini 무료 사용량이 초과됐어요. (한도는 모델마다 따로) 내일 다시 시도하거나 .env 에서 모델을 바꿔주세요."
+
+
+def _is_timeout_error(e):
+    """오류가 응답 시간 초과(504 DEADLINE_EXCEEDED, 요청 타임아웃)인지 본다. (_slow_until)"""
+    text = str(e)
+    return "DEADLINE_EXCEEDED" in text or "504" in text or "timed out" in text.lower() or isinstance(e, TimeoutError)
 
 
 def _is_quota_error(e):
@@ -448,7 +498,8 @@ def _check(message, history):
     """정오 판별. 구조는 ask_haku 와 같고 프롬프트 / 모델 / 응답 형식만 다르다.
 
     시스템은 하쿠의 답을 모르고, 하쿠는 판정을 모른다 (서로 다른 Gemini 호출).
-    돌려주는 것은 CheckResult(is_correct, feedback). Gemini 호출이 실패하면 예외가 그대로 올라간다.
+    돌려주는 것은 CheckResult(is_correct, feedback, 대답 수준). Gemini 호출이 실패하면 예외가 그대로 올라간다.
+    대답 수준(level_reason, is_explanation, level)도 같은 호출에서 받는다. (prompts.CHECK_WITH_LEVEL)
 
     대화 전체가 아니라 "하쿠의 마지막 질문 + 이번 설명" 만 보낸다. (judge_level 과 같은 방식)
     예전에는 대화 전체를 보내서, 맞는 설명을 해도 앞에서 이미 지적한 틀린 문장을 다시 판정해
@@ -463,7 +514,7 @@ def _check(message, history):
 
     # CHECK_MODELS 를 앞에서부터 시도한다. (앞 모델이 분당 한도에 걸리면 다음 모델로)
     # temperature=0: 같은 설명에 매번 같은 판정이 나오도록 무작위성을 끈다. (켜 두면 같은 문장도 가끔 통과됐다)
-    result, _ = _generate_with_models(CHECK_MODELS, contents, prompts.ASK_HAKU, CheckResult, temperature=0)
+    result, _ = _generate_with_models(CHECK_MODELS, contents, prompts.CHECK_WITH_LEVEL, CheckResult, temperature=0)
     return result
 
 
@@ -594,6 +645,26 @@ def _ask_haku_text(contents, system_instruction):
     return HAKU_EMPTY_FALLBACK
 
 
+# [더 쉽게] / [모르겠어] 버튼이 보내는 정해진 말. frontend/src/scripts/chat.js 의 EASIER_MESSAGE / DONT_KNOW_MESSAGE 와 같아야 한다.
+# 이 말이면 정오 판별과 수준 판단을 하지 않는다. (ask_haku)
+BUTTON_MESSAGES = {
+    "방금 질문을 더 쉽게 다시 물어봐줄래?",
+    "음... 모르겠어. 힌트를 줄 수 있어?",
+}
+
+
+def _level_fields(check):
+    """정오 판별 결과에 같이 온 대답 수준을 응답에 넣을 모양으로. 레벨은 1~5 안으로 맞춘다.
+    is_explanation 이 false(질문, "모르겠어" 같은 말, 한 단어 답)면 chat.js 가 수준을 기록하지 않는다.
+    """
+    level = min(max(check.level, LEVEL_MIN), LEVEL_MAX)
+    if check.is_explanation:
+        app.logger.info("대답 수준: %d (%s)", level, check.level_reason)
+    else:
+        app.logger.info("대답 수준: 판단 안 함 (%s)", check.level_reason)
+    return {"is_explanation": check.is_explanation, "level": level, "level_reason": check.level_reason}
+
+
 @app.post("/ask-haku")
 def ask_haku():
     """하쿠 꼬리질문 반환"""
@@ -637,7 +708,10 @@ def ask_haku():
     # 예전에는 판별이 끝나야 하쿠를 불러서, 기다리는 시간이 둘을 더한 만큼이었다.
     # 지금은 둘 중 오래 걸리는 쪽만큼만 기다린다. 대부분의 설명은 맞으므로 하쿠의 질문을 그대로 쓴다.
     # 판별이 "틀림" 이면 그때만 하쿠를 한 번 더 불러서, 틀린 부분을 다시 설명해 달라는 질문으로 바꾼다. (아래)
-    check_future = _check_executor.submit(_check, message, history)
+    # [더 쉽게] / [모르겠어] 버튼이 보낸 정해진 말이면 판별할 내용이 없으므로 정오 판별을 부르지 않는다. (Gemini 1번 아낌)
+    # 플래그만 믿지 않고 말도 정해진 문장인지 확인한다. (아무 말에나 easier: true 를 붙여 판별을 건너뛰지 못하게)
+    is_button = str(message).strip() in BUTTON_MESSAGES and (data.get("easier") is True or data.get("hint") is True)
+    check_future = None if is_button else _check_executor.submit(_check, message, history)
     # [모르겠어] 버튼이면(hint: true) 힌트도 같이 만든다. 하쿠는 정답을 모르므로 힌트는 시스템이 따로 준다.
     hint_future = _check_executor.submit(_make_hint, history) if data.get("hint") is True else None
 
@@ -659,8 +733,16 @@ def ask_haku():
         return _fail("하쿠가 응답하지 못했어요. 잠시 후 다시 보내 주세요.", e)
 
     # question 이 실제 하쿠의 문장이다. 이제 정오 판별이 끝나기를 기다린다.
+    # 버튼이 보낸 말이면 판별하지 않았으므로, 학습과 관련 있고 틀린 데 없는 "설명 아닌 말" 로 본다.
+    if check_future is None:
+        check = CheckResult(
+            is_off_topic=False, concept="", is_correct=True, feedback="",
+            level_reason="버튼으로 보낸 정해진 말", is_explanation=False, level=LEVEL_MIN,
+        )
+    else:
+        check = None
     try:
-        check = check_future.result()
+        check = check or check_future.result()
     except Exception as e:
         # 판별을 못 했는데 하쿠의 대답만 보여주면 "틀린 말도 통과"된 것처럼 보이므로 여기서 멈춘다.
         app.logger.warning("정오 판별 실패: %s", e)
@@ -675,7 +757,7 @@ def ask_haku():
     if hint_future is not None:
         hint = hint_future.result()
         if hint:
-            return jsonify(ok=True, question=question, is_correct=True, concept="", hint=hint)
+            return jsonify(ok=True, question=question, is_correct=True, concept="", hint=hint, **_level_fields(check))
 
     # 정오 판별 결과는 하쿠의 말과 따로 보낸다.
     # 틀렸으면 chat.js 가 feedback 을 하쿠 말풍선이 아니라 "시스템 알림" 박스로 띄운다.
@@ -692,8 +774,10 @@ def ask_haku():
         except Exception as e:
             app.logger.warning("틀린 설명에 대한 하쿠의 질문을 받지 못해서 기본 문장을 씀: %s", e)
             question = HAKU_RETHINK_FALLBACK
-        return jsonify(ok=True, question=question, is_correct=False, feedback=feedback, concept=concept)
-    return jsonify(ok=True, question=question, is_correct=True, concept=concept)
+        return jsonify(
+            ok=True, question=question, is_correct=False, feedback=feedback, concept=concept, **_level_fields(check)
+        )
+    return jsonify(ok=True, question=question, is_correct=True, concept=concept, **_level_fields(check))
 
 
 # ─────────────────────────────────────────────
@@ -773,7 +857,7 @@ def check_system():
     """정오 판별만 따로 해보고 싶을 때 쓰는 주소. (채팅에서는 위의 ask_haku 가 하쿠와 동시에 판별한다)
 
     받는 것:     {message, history?}
-    돌려주는 것: {ok: true, is_correct: true | false, feedback: "..."}
+    돌려주는 것: {ok: true, is_correct: true | false, feedback: "...", concept, is_explanation, level, level_reason}
     """
     data = request.get_json(silent=True) or {}
     message = data.get("message")
@@ -789,7 +873,8 @@ def check_system():
         return _fail("정오 판별에 실패했어요. 잠시 후 다시 시도해 주세요.", e)
 
     return jsonify(
-        ok=True, is_correct=result.is_correct, feedback=result.feedback, concept=_clean_concept(result.concept)
+        ok=True, is_correct=result.is_correct, feedback=result.feedback, concept=_clean_concept(result.concept),
+        **_level_fields(result),
     )
 
 
@@ -906,7 +991,9 @@ def generate_quiz():
         prompt += prompts.QUIZ_LEVEL_PROMPT.format(level=level)
 
     try:
-        result, used_fallback = _generate_with_models(QUIZ_MODELS, contents, prompt, schema)
+        result, used_fallback = _generate_with_models(
+            QUIZ_MODELS, contents, prompt, schema, hedge_after=SLOW_CALL_HEDGE_AFTER_SECONDS
+        )
     except Exception as e:
         return _fail("문제를 만들지 못했어요. 새로고침하면 다시 만들어요.", e)
 
@@ -1017,7 +1104,9 @@ def grade_quiz():
     contents = [types.Content(role="user", parts=[types.Part(text="\n".join(lines))])]
 
     try:
-        result, _ = _generate_with_models(GRADE_MODELS, contents, prompts.GRADE_QUIZ, GradeResult)
+        result, _ = _generate_with_models(
+            GRADE_MODELS, contents, prompts.GRADE_QUIZ, GradeResult, hedge_after=SLOW_CALL_HEDGE_AFTER_SECONDS
+        )
     except Exception as e:
         return _fail("채점하지 못했어요. 잠시 후 다시 제출해 주세요.", e)
 

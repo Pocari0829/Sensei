@@ -35,10 +35,12 @@ async function authHeaders() {
  * @param {string} message - 사용자가 방금 입력한 문장.
  * @param {{role: "user"|"sensei"|"system", text: string}[]} history - 지금까지의 대화 기록 (이번 message는 제외).
  * @param {string|null} nickname - 하쿠가 사용자를 부를 이름. 없으면 이름 없이 대화한다.
- * @param {{signal?: AbortSignal, level?: number|null}} options
+ * @param {{signal?: AbortSignal, level?: number|null, easier?: boolean, hint?: boolean, concepts?: string[]}} options
  *   signal: 채팅 화면의 [멈추기] 버튼이 요청을 취소할 때 쓰는 AbortController 의 signal.
  *   level: 사용자 수준 1~5 (users.level_current). 높을수록 하쿠가 더 어렵게 묻는다. 없으면 수준 없이 평소처럼.
  *   easier: [더 쉽게] 버튼으로 보낸 말이면 true. 백엔드가 이번 한 번은 수준 규칙보다 "쉽게 묻기" 를 먼저 따르게 한다.
+ *   hint: [모르겠어] 버튼으로 보낸 말이면 true. 백엔드가 힌트도 같이 만든다.
+ *   concepts: 사용자가 전에 다룬 개념 이름들. 같은 개념이면 이 이름 그대로 concept 으로 돌려받는다. (이름이 제각각 쌓이지 않게)
  * @returns {Promise<{ok: true, question: string, is_correct: boolean, feedback?: string,
  *                    is_explanation?: boolean, level?: number, level_reason?: string} | {ok: false, error: string, aborted?: true}>}
  *   is_correct 가 false 면 feedback 이 정오 판별 알림이다. (하쿠의 말이 아니라 "시스템 알림" 박스에 띄운다)
@@ -46,12 +48,17 @@ async function authHeaders() {
  *     is_explanation 이 false(질문, "모르겠어", 한 단어 답, 버튼으로 보낸 말)면 level 은 쓰지 않는다.
  *   멈추기로 취소됐으면 aborted: true 다. (오류가 아니므로 알림을 띄우지 않는다)
  */
-export async function askHaku(message, history = [], nickname = null, { signal, level = null, easier = false, hint = false } = {}) {
+export async function askHaku(
+  message,
+  history = [],
+  nickname = null,
+  { signal, level = null, easier = false, hint = false, concepts = [] } = {},
+) {
   try {
     const res = await fetch(`${API_BASE}/ask-haku`, {
       method: "POST",
       headers: await authHeaders(),
-      body: JSON.stringify({ message, history, nickname, level, easier, hint }),
+      body: JSON.stringify({ message, history, nickname, level, easier, hint, concepts }),
       signal,
     });
 

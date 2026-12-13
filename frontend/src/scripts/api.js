@@ -39,8 +39,11 @@ async function authHeaders() {
  *   signal: 채팅 화면의 [멈추기] 버튼이 요청을 취소할 때 쓰는 AbortController 의 signal.
  *   level: 사용자 수준 1~5 (users.level_current). 높을수록 하쿠가 더 어렵게 묻는다. 없으면 수준 없이 평소처럼.
  *   easier: [더 쉽게] 버튼으로 보낸 말이면 true. 백엔드가 이번 한 번은 수준 규칙보다 "쉽게 묻기" 를 먼저 따르게 한다.
- * @returns {Promise<{ok: true, question: string, is_correct: boolean, feedback?: string} | {ok: false, error: string, aborted?: true}>}
+ * @returns {Promise<{ok: true, question: string, is_correct: boolean, feedback?: string,
+ *                    is_explanation?: boolean, level?: number, level_reason?: string} | {ok: false, error: string, aborted?: true}>}
  *   is_correct 가 false 면 feedback 이 정오 판별 알림이다. (하쿠의 말이 아니라 "시스템 알림" 박스에 띄운다)
+ *   is_explanation / level / level_reason 은 이 설명의 수준(1~5)이다. 정오 판별과 같은 호출에서 같이 판단한다.
+ *     is_explanation 이 false(질문, "모르겠어", 한 단어 답, 버튼으로 보낸 말)면 level 은 쓰지 않는다.
  *   멈추기로 취소됐으면 aborted: true 다. (오류가 아니므로 알림을 띄우지 않는다)
  */
 export async function askHaku(message, history = [], nickname = null, { signal, level = null, easier = false, hint = false } = {}) {
@@ -134,6 +137,7 @@ export function generateQuiz(history = [], previous = [], level = null, focus = 
 
 /**
  * 방금 한 설명이 어느 학교급 학생이 할 만한 설명인지 판단받는다.
+ * 채팅은 이제 askHaku 의 응답(is_explanation, level)으로 받으므로 이 함수를 쓰지 않는다. 따로 시험해 볼 때만 쓴다.
  * 레벨: 1 초등 저학년 / 2 초등 고학년 / 3 중학생 / 4 고등학생 / 5 대학생 이상
  *
  * @param {string} message - 사용자가 방금 한 말.

@@ -472,7 +472,7 @@ export async function recordGap(concept, kind) {
 // ─────────────────────────────────────────────
 
 /**
- * 설명 하나의 수준을 기록한다. 백엔드(/judge-level)가 판단한 레벨(1~5)과 그 근거(reason).
+ * 설명 하나의 수준을 기록한다. 백엔드(/ask-haku)가 정오 판별과 같이 판단한 레벨(1~5)과 그 근거(reason).
  * 내 지금 수준(users.level_current)을 움직이는 것은 user.js 의 applyAnswerLevel 이 한다.
  */
 export async function addAnswerLevel(sessionId, answer, level, reason) {

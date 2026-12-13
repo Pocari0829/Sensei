@@ -8,7 +8,7 @@
 // ─────────────────────────────────────────────
 
 import * as store from "./store.js";
-import { SLOW_NOTICE_MS, askHaku, generateQuiz, judgeLevel } from "./api.js";
+import { SLOW_NOTICE_MS, askHaku, generateQuiz } from "./api.js";
 import { applyAnswerLevel, getLevel, getNickname, getSurvey, lowerLevel } from "./user.js";
 import { NICKNAME_PAGE, getCurrentUser } from "./auth.js";
 
@@ -517,10 +517,6 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
   if (stopIfAborted()) return;
 
   // 방금 한 설명이 어느 수준인지도 판단받는다. 하쿠의 대답과 따로 돌고, 기다리지 않는다.
-  if (!skipLevel) {
-    recordAnswerLevel(session, text, lastHakuText(historyBeforeThisTurn));
-  }
-
   showStageTyping();
 
   // 15초가 지나도 대답이 없으면 "조금만 더 기다려 주세요" 를 띄운다. 대답이 오면(또는 멈추면) 지운다.
@@ -551,6 +547,9 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
     // [더 쉽게] 를 누르면 가장 최근 개념을 취약 개념으로 기록한다. (lastConcept)
     const userMessage = session.messages.findLast((m) => m.role === "user");
     if (result.concept && userMessage) userMessage.concept = result.concept;
+
+    // 이 설명의 수준(레벨 1~5)도 같이 왔다. 기록하고 내 수준을 움직인다. (버튼으로 보낸 말은 하지 않는다)
+    if (!skipLevel) recordAnswerLevel(session, text, result);
 
     // 정오 판별에서 틀렸으면, 하쿠의 대답 앞에 "시스템 알림" 을 끼워 넣는다. (사용자 말 → 알림 → 하쿠 순서)
     // 아래 addMessage 가 대화 전체를 저장하므로 여기서는 붙이기만 한다.
@@ -617,23 +616,18 @@ function lastConcept(session) {
   return session?.messages?.findLast((m) => m.role === "user" && m.concept)?.concept || session?.topic || "";
 }
 
-/** 대화에서 하쿠가 마지막으로 한 말. 설명의 수준을 판단할 때 무엇에 대한 대답인지 같이 보낸다. 없으면 빈 문자열. */
-function lastHakuText(messages) {
-  return messages.findLast((m) => m.role === "sensei")?.text ?? "";
-}
-
 /**
- * 방금 한 설명이 어느 학교급 수준(레벨 1~5)인지 백엔드(/judge-level)에 판단받아서
- * answer_levels 에 기록하고, 내 수준(users.level_score / level_current)을 그쪽으로 조금 움직인다.
- * 질문, "모르겠어", 한 단어로 답하는 질문의 답("무슨 색이야?" → "초록색")은 백엔드가 설명이 아니라고 알려주므로 기록하지 않는다.
+ * 방금 한 설명의 수준(레벨 1~5)을 answer_levels 에 기록하고, 내 수준(users.level_score / level_current)을 그쪽으로 조금 움직인다.
+ * 수준은 백엔드(/ask-haku)가 정오 판별과 같은 Gemini 호출에서 판단해서 하쿠의 대답과 같이 보내 준다.
+ *   (예전에는 /judge-level 을 따로 불러서 메시지 하나에 Gemini 를 한 번 더 썼다)
+ * 질문, "모르겠어", 한 단어로 답하는 질문의 답("무슨 색이야?" → "초록색")은 is_explanation 이 false 라서 기록하지 않는다.
  * 실패해도 대화는 계속한다. (화면에는 영향 없음)
  */
-function recordAnswerLevel(session, text, question) {
-  judgeLevel(text, question)
-    .then(async (result) => {
-      if (!result.ok) throw new Error(result.error);
-      if (!result.is_explanation) return;
-      await store.addAnswerLevel(session.id, text, result.level, result.reason);
+function recordAnswerLevel(session, text, result) {
+  if (!result.is_explanation || !result.level) return;
+  store
+    .addAnswerLevel(session.id, text, result.level, result.level_reason || "")
+    .then(async () => {
       // 바뀐 수준은 다음 질문부터 하쿠에게 보낸다.
       level = await applyAnswerLevel(result.level);
     })

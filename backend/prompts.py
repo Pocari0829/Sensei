@@ -7,7 +7,7 @@
 #    generate_quiz() → GENERATE_ANY_QUIZ (유형 고르기 + 문제 만들기를 한 번에) (+ QUIZ_LEVEL_PROMPT)
 #                      유형을 정해서 보내면 GENERATE_QUIZ (빈칸 주관식) / GENERATE_CHOICE_QUIZ (객관식)
 #    grade_quiz()    → GRADE_QUIZ                                        빈칸 주관식 채점
-#    judge_level()   → JUDGE_LEVEL (대답 수준 판단)
+#    judge_level()   → JUDGE_LEVEL (대답 수준 판단. 채팅은 _check() 의 CHECK_WITH_LEVEL 로 같이 판단한다)
 
 # ─── SYSTEM_PROMPT: 하쿠 (꼬리질문 전용)
 # 사용자가 말한 개념 안에서만 질문 / 정오 판별·교정 금지 / 버튼(chat.js)이 보내는 말도 여기서 다룬다.
@@ -186,6 +186,16 @@ JUDGE_LEVEL = ("너는 학생의 설명 수준을 판단하는 선생님이야. 
 "(예: 'ABO식 혈액형에는 A형도 있어', '아 아니다, 물은 1기압에서 100도에서 끓어') 수준을 판단할 근거가 없으니 is_explanation 을 false 로 해. "
 "다만 하쿠가 색, 이름, 숫자처럼 한 단어로 답하는 질문을 해서 그 답만 짧게 한 경우는 "
 "(예: '엽록체는 무슨 색이야?' → '초록색이야') 수준을 판단할 근거가 없으니 is_explanation 을 false 로 해.")
+
+# ─── _check() 가 쓰는 프롬프트: 정오 판별(ASK_HAKU) + 대답 수준 판단(JUDGE_LEVEL) 을 한 번에.
+#     두 판단은 보내는 내용(하쿠의 질문 + 사용자의 설명)이 같아서 Gemini 를 한 번만 부른다. (메시지 하나에 3번 → 2번)
+#     수준 판단 규칙은 JUDGE_LEVEL 을 그대로 쓴다. 맨 앞의 역할 문장("너는 ... 선생님이야.")만 빼고 이어 붙인다.
+#     맞고 틀림을 같이 보더라도 틀린 설명이라는 이유로 수준을 낮추지 않게 한 번 더 못 박는다.
+CHECK_WITH_LEVEL = (ASK_HAKU + "\n\n"
+"그다음, 정오 판별과는 따로 사용자의 설명 수준도 판단해서 level_reason, is_explanation, level 에 적어. "
+"정오 판별 결과는 수준 판단에 쓰지 마. 틀린 설명이어도 그 이유로 수준을 낮추지 마. "
+"수준 판단 규칙은 아래와 같아. (아래의 '사용자의 대답' 은 입력의 '사용자의 설명' 이야)\n"
++ JUDGE_LEVEL.removeprefix("너는 학생의 설명 수준을 판단하는 선생님이야. "))
 
 # ─── grade_quiz() 가 빈칸 주관식 답을 채점할 때 쓰는 프롬프트
 # 글자가 똑같은 답은 quiz.js 가 먼저 정답 처리하고, 글자가 달라서 판단이 필요한 답만 여기로 온다.

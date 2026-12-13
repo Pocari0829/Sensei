@@ -314,6 +314,7 @@ _CALL_LABELS = {
     "QuizResult": "문제 생성",
     "ChoiceResult": "문제 생성",
     "AnyQuizResult": "문제 생성",
+    "HintResult": "힌트",
     "GradeResult": "채점",
     "LevelResult": "수준 판단",
 }
@@ -514,6 +515,70 @@ def _level_from(data):
 # Gemini 가 빈 대답을 돌려줬을 때 하쿠가 대신 하는 말. 캐릭터를 지키고, 정답이나 힌트는 담지 않는다.
 # (예: "네가 알려줄래?" 처럼 역할을 뒤집는 말에 모델이 대답을 비우는 경우가 있었다. 빈 말풍선이 대화에 저장되고 흐름이 한 칸 밀렸다)
 HAKU_EMPTY_FALLBACK = "음… 하쿠가 잘 못 알아들었어. 다시 한 번 설명해 줄래?"
+# [모르겠어] 힌트: 시스템 알림에 보여 줄 힌트 한 문장을 만든다. 실패하면 None (힌트 없이 하쿠의 말만 보낸다)
+# 대화 전체가 아니라 최근 몇 마디와 하쿠의 마지막 질문만 보낸다. 힌트는 지금 막힌 질문에 대한 것이므로.
+HINT_HISTORY_LIMIT = 12
+HINT_MAX_CHARS = 120
+# 힌트에 정답이 들어 있으면 다시 만드는 횟수 (처음 포함). 다 실패하면 힌트 없이 하쿠의 말만 보낸다.
+HINT_ATTEMPTS = 2
+
+
+class HintResult(BaseModel):
+    answer: str = Field(description="하쿠의 마지막 질문에 대한 정답 핵심 단어. 학생에게 보여 주지 않는다. 정답이 여럿이면 쉼표로.")
+    hint: str = Field(description="정답 단어가 들어가지 않은, 생각할 방향을 알려 주는 한 문장 존댓말 힌트.")
+
+
+def _hint_requests_in_a_row(history):
+    """대화 끝에서부터 사용자가 연달아 힌트를 요청한 횟수. (하쿠의 말은 건너뛰고, 설명을 만나면 멈춘다)"""
+    count = 0
+    for turn in reversed(history if isinstance(history, list) else []):
+        if not isinstance(turn, dict) or turn.get("role") != "user":
+            continue
+        if "힌트" in str(turn.get("text") or "") and "모르겠" in str(turn.get("text") or ""):
+            count += 1
+        else:
+            break
+    return count
+
+
+def _make_hint(history):
+    lines = []
+    for turn in (history if isinstance(history, list) else [])[-HINT_HISTORY_LIMIT:]:
+        if not isinstance(turn, dict) or turn.get("role") not in ("user", "sensei"):
+            continue
+        text = str(turn.get("text") or "").strip()[:MAX_MESSAGE_CHARS]
+        if text:
+            lines.append(f"{'학생' if turn['role'] == 'user' else '하쿠'}: {text}")
+    last_question = _last_haku_text(history)
+    request_text = "지금까지의 대화:\n" + ("\n".join(lines) or "(없음)") + f"\n\n하쿠의 마지막 질문: {last_question or '(없음)'}"
+    # 바로 앞에서도 힌트를 달라고 했으면(연달아 [모르겠어]) 몇 번째인지 알려서 더 구체적인 힌트를 받는다. (HINT_PROMPT ⑥)
+    asked = _hint_requests_in_a_row(history) + 1
+    if asked > 1:
+        request_text += f"\n\n학생이 힌트를 연달아 {asked}번째 요청했어. 앞의 힌트로는 떠올리지 못했으니 한 걸음 더 구체적으로 줘."
+    # 정답이 힌트에 그대로 들어가면(예: '적혈구가 산소와 결합할 때…') 힌트가 아니라 정답이다.
+    # 그래서 Gemini 에게 정답(answer)도 같이 적게 하고, 힌트에 정답이 들어 있으면 버리고 한 번 더 만든다.
+    for _ in range(HINT_ATTEMPTS):
+        contents = [types.Content(role="user", parts=[types.Part(text=request_text)])]
+        try:
+            result, _ = _generate_with_models(CHECK_MODELS, contents, prompts.HINT_PROMPT, HintResult)
+        except Exception as e:
+            app.logger.warning("힌트를 만들지 못함: %s", e)
+            return None
+        hint = str(result.hint or "").strip().strip('"').strip()[:HINT_MAX_CHARS]
+        if hint and not _contains_answer(hint, result.answer):
+            return hint
+        app.logger.info("힌트에 정답(%s)이 들어 있어서 다시 만듦: %s", result.answer, hint)
+        request_text += f"\n\n방금 만든 힌트에 정답 '{result.answer}' 가 들어 있었어. 이 단어를 빼고 다시 만들어 줘."
+    return None
+
+
+def _contains_answer(hint, answer):
+    """힌트에 정답 단어가 들어 있는지. 띄어쓰기는 무시한다. 한 글자짜리 정답은 우연히 겹치기 쉬워 보지 않는다."""
+    squash = lambda text: re.sub(r"\s+", "", str(text or ""))
+    words = [squash(w) for w in re.split(r"[,/·]| 또는 | 혹은 ", str(answer or ""))]
+    return any(len(w) >= 2 and w in squash(hint) for w in words)
+
+
 # 틀린 설명 뒤에 하쿠의 질문을 다시 받지 못했을 때(혼잡 등) 쓰는 문장. 틀린 말을 이어 묻지 않고 다시 설명해 달라고만 한다.
 HAKU_RETHINK_FALLBACK = "어? 나 헷갈려. 방금 그 부분 다시 한 번 생각해서 알려줄래?"
 
@@ -573,6 +638,8 @@ def ask_haku():
     # 지금은 둘 중 오래 걸리는 쪽만큼만 기다린다. 대부분의 설명은 맞으므로 하쿠의 질문을 그대로 쓴다.
     # 판별이 "틀림" 이면 그때만 하쿠를 한 번 더 불러서, 틀린 부분을 다시 설명해 달라는 질문으로 바꾼다. (아래)
     check_future = _check_executor.submit(_check, message, history)
+    # [모르겠어] 버튼이면(hint: true) 힌트도 같이 만든다. 하쿠는 정답을 모르므로 힌트는 시스템이 따로 준다.
+    hint_future = _check_executor.submit(_make_hint, history) if data.get("hint") is True else None
 
     # 이전 대화 + 이번 메시지를 순서대로 이어 붙여서 맥락을 유지한다.
     contents = _history_to_contents(history)
@@ -603,6 +670,12 @@ def ask_haku():
     # 학습과 상관없는 말이면 하쿠의 대답은 버리고 경고만 보낸다. (chat.js 가 시스템 알림으로 띄운다)
     if check.is_off_topic:
         return jsonify(ok=True, off_topic=True, warning=OFF_TOPIC_MESSAGE)
+
+    # 힌트를 만들었으면 같이 보낸다. (chat.js 가 하쿠 말풍선 위 "시스템 알림" 으로 띄운다)
+    if hint_future is not None:
+        hint = hint_future.result()
+        if hint:
+            return jsonify(ok=True, question=question, is_correct=True, concept="", hint=hint)
 
     # 정오 판별 결과는 하쿠의 말과 따로 보낸다.
     # 틀렸으면 chat.js 가 feedback 을 하쿠 말풍선이 아니라 "시스템 알림" 박스로 띄운다.

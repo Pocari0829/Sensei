@@ -243,8 +243,9 @@ const GAP_TOP = 3;
  * 예전 기록처럼 세션 주제가 개념 이름인 세션. 없으면 undefined.
  */
 function findSessionForConcept(sessions, concept) {
+  const key = conceptKey(concept);
   return sessions.find(
-    (s) => s.topic === concept || s.messages.some((m) => m.role === "user" && m.concept === concept),
+    (s) => s.topic === concept || s.messages.some((m) => m.role === "user" && m.concept && conceptKey(m.concept) === key),
   );
 }
 
@@ -289,13 +290,17 @@ export async function getProfileStats() {
     .select("concept, occurrence, easy_btn_count, last_seen")
     .eq("user_id", user.id);
   if (gapError) throw gapError;
-  const gaps = gapRows
-    .map((row) => ({
-      concept: row.concept,
-      wrong: row.occurrence ?? 0,
-      easy: row.easy_btn_count ?? 0,
-      lastSeen: row.last_seen ?? "",
-    }))
+  // 같은 개념(띄어쓰기·대소문자만 다름)이 예전에 따로 쌓였으면 한 줄로 합쳐 보여 준다. 이름은 먼저 나온 행의 것.
+  const byKey = new Map();
+  for (const row of gapRows) {
+    const key = conceptKey(row.concept);
+    const gap = byKey.get(key) ?? { concept: row.concept, wrong: 0, easy: 0, lastSeen: "" };
+    gap.wrong += row.occurrence ?? 0;
+    gap.easy += row.easy_btn_count ?? 0;
+    if ((row.last_seen ?? "") > gap.lastSeen) gap.lastSeen = row.last_seen;
+    byKey.set(key, gap);
+  }
+  const gaps = [...byKey.values()]
     .filter((g) => g.concept && g.wrong + g.easy > 0)
     // 횟수가 같으면 최근에 나온 개념이 먼저.
     .sort((a, b) => b.wrong + b.easy - (a.wrong + a.easy) || b.lastSeen.localeCompare(a.lastSeen))
@@ -426,25 +431,56 @@ function today() {
 }
 
 /**
- * 모르는 개념을 기록한다. 개념 이름은 정오 판별이 알려준 개념이다. (못 받았으면 chat.js 가 세션 주제를 넘긴다)
+ * 개념 이름을 비교할 때 쓰는 열쇠. 띄어쓰기와 영문 대소문자는 무시한다.
+ *   "펩타이드 결합" = "펩타이드결합", "DNA" = "dna"
+ * 화면에는 처음 기록한 이름을 그대로 보여 준다.
+ */
+export function conceptKey(name) {
+  return String(name ?? "").replace(/\s+/g, "").toLowerCase();
+}
+
+// 하쿠에게 보낼 "전에 다룬 개념 이름" 의 최대 개수. 백엔드(app.py)의 KNOWN_CONCEPTS_LIMIT 와 같은 값.
+export const KNOWN_CONCEPTS_LIMIT = 30;
+
+/**
+ * 내가 전에 막혔던 개념 이름들. 최근에 나온 것부터 최대 KNOWN_CONCEPTS_LIMIT 개.
+ * 정오 판별에 같이 보내서, 같은 개념이면 같은 이름으로 받게 한다. ("판 구조론" 과 "판의 이동" 이 따로 쌓이지 않게)
+ */
+export async function getConceptNames() {
+  const user = await requireUser();
+  const { data, error } = await supabase
+    .from("gap_records")
+    .select("concept")
+    .eq("user_id", user.id)
+    .order("last_seen", { ascending: false })
+    .limit(KNOWN_CONCEPTS_LIMIT);
+  if (error) throw error;
+  return data.map((row) => row.concept).filter(Boolean);
+}
+
+/**
+ * 모르는 개념을 기록한다. 개념 이름은 정오 판별이 알려준 개념이다.
+ * 개념 이름이 없으면(질문, 인사 등) chat.js 가 부르지 않는다. (예전에는 세션 주제를 대신 넣어서
+ * "하마하마하마 하마는…", "안녕" 같은 대화 제목이 개념으로 쌓였다)
  *   kind = "wrong" → 정오 판별에서 틀림       (occurrence +1)
  *   kind = "easy"  → "더 쉽게" 나 "모르겠어" 버튼을 누름   (easy_btn_count +1. 프로필에는 "막힘 N번" 으로 보인다)
  * 같은 사람의 같은 개념은 한 행에 횟수를 쌓고, 마지막으로 나온 날짜(last_seen)를 오늘로 바꾼다.
+ * 같은 개념인지는 conceptKey 로 본다. (띄어쓰기·대소문자만 다르면 같은 개념)
  */
 export async function recordGap(concept, kind) {
+  const name = String(concept ?? "").trim();
+  if (!name) return;
   const user = await requireUser();
   const isWrong = kind === "wrong";
 
   const { data: rows, error } = await supabase
     .from("gap_records")
-    .select("id, occurrence, easy_btn_count")
-    .eq("user_id", user.id)
-    .eq("concept", concept)
-    .limit(1);
+    .select("id, concept, occurrence, easy_btn_count")
+    .eq("user_id", user.id);
   if (error) throw error;
 
-  if (rows.length > 0) {
-    const row = rows[0];
+  const row = rows.find((r) => conceptKey(r.concept) === conceptKey(name));
+  if (row) {
     const { error: updateError } = await supabase
       .from("gap_records")
       .update({
@@ -459,7 +495,7 @@ export async function recordGap(concept, kind) {
 
   const { error: insertError } = await supabase.from("gap_records").insert({
     user_id: user.id,
-    concept,
+    concept: name,
     occurrence: isWrong ? 1 : 0,
     easy_btn_count: isWrong ? 0 : 1,
     last_seen: today(),

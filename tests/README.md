@@ -11,7 +11,7 @@ pip install -r requirements-dev.txt   # 처음 한 번 (pytest 설치)
 python -m pytest
 ```
 
-`95 passed` 처럼 나오면 통과. `FAILED` 가 있으면 그 줄의 테스트 이름이 무엇이 깨졌는지 알려 준다.
+`108 passed` 처럼 나오면 통과. `FAILED` 가 있으면 그 줄의 테스트 이름이 무엇이 깨졌는지 알려 준다.
 GitHub 에 푸시하거나 PR 을 올리면 자동으로도 돈다. (`.github/workflows/tests.yml`, PR 화면의 Checks)
 
 특정 파일만: `python -m pytest tests/test_hedging.py`
@@ -23,6 +23,7 @@ GitHub 에 푸시하거나 PR 을 올리면 자동으로도 돈다. (`.github/wo
 |---|---|
 | `test_ask_haku.py` | 메시지 종류별 Gemini 호출 수 (일반 2번, 더 쉽게 1번, 모르겠어 2번), 틀린 설명 다시 묻기, 학습과 상관없는 말, 빈 대답, 수준·개념 이름 다듬기 |
 | `test_hedging.py` | 모델 고르기: 평소 1번만 부르기, 실패하면 바로 다음 모델, 두 모델이 멈춰도 15초 안, 멈춘 모델 뒤로 미루기, 하루 사용량 초과 모델 건너뛰기 |
+| `test_concepts.py` | 전에 다룬 개념 이름을 정오 판별에 보내기, 띄어쓰기·대소문자만 다르면 전에 쓰던 이름으로 맞추기 |
 | `test_hint.py` | 힌트에 정답 단어가 들어가면 다시 만들기, 두 번 다 새면 힌트 안 보내기, 연달아 요청하면 더 구체적으로 |
 | `test_quiz.py` | 깨진 문제 거르기 (빈칸 없음, 정답 수, 보기, 깨진 한글), 마지막 수단 모델 안내, 채점 |
 | `test_security.py` | 로그인 확인, 토큰 기억, 요청 제한 (1분·하루), 사용량 초과 안내 |

@@ -101,7 +101,8 @@ class CheckResult(BaseModel):
     # 취약 개념(gap_records)의 이름으로 쓴다. 판별과 같은 호출에서 받으므로 Gemini 를 더 부르지 않는다.
     concept: str = Field(
         description="사용자의 설명이 다루는 핵심 개념의 이름. 교과서에 나오는 짧은 명사 하나 (예: '아미노산', '펩타이드 결합'). "
-        "틀린 설명이면 틀린 부분이 속한 개념. 질문, '모르겠어', 인사처럼 개념을 설명하는 말이 아니면 빈 문자열."
+        "틀린 설명이면 틀린 부분이 속한 개념. 질문, '모르겠어', 인사처럼 개념을 설명하는 말이 아니면 빈 문자열. "
+        "입력에 '이 학생이 전에 다룬 개념' 목록이 있고 그중 같은 개념이 있으면 그 이름을 글자 그대로 쓴다."
     )
     is_correct: bool = Field(
         description="사용자의 설명에 사실과 다른 내용이 있으면 false. "
@@ -494,7 +495,7 @@ def _last_haku_text(history):
     return ""
 
 
-def _check(message, history):
+def _check(message, history, known_concepts=()):
     """정오 판별. 구조는 ask_haku 와 같고 프롬프트 / 모델 / 응답 형식만 다르다.
 
     시스템은 하쿠의 답을 모르고, 하쿠는 판정을 모른다 (서로 다른 Gemini 호출).
@@ -510,6 +511,14 @@ def _check(message, history):
         text = f"하쿠의 질문: {question}\n사용자의 설명: {message}"
     else:
         text = f"사용자의 설명: {message}"
+    # 전에 다룬 개념 이름을 같이 보내서, 같은 개념이면 같은 이름을 쓰게 한다.
+    # (예전에는 "판 구조론" / "판의 이동", "지진" / "지진 규모와 진도" 처럼 같은 개념이 이름만 달라 따로 쌓였다)
+    if known_concepts:
+        text += (
+            "\n\n이 학생이 전에 다룬 개념: " + ", ".join(known_concepts)
+            + "\n이번 설명의 핵심 개념이 이 중 하나와 같은 개념이면 concept 에 그 이름을 글자 그대로 써. "
+            "더 넓거나 좁은 다른 개념이면 새 이름을 써."
+        )
     contents = [types.Content(role="user", parts=[types.Part(text=text)])]
 
     # CHECK_MODELS 를 앞에서부터 시도한다. (앞 모델이 분당 한도에 걸리면 다음 모델로)
@@ -526,6 +535,40 @@ def _clean_concept(concept):
     """Gemini 가 준 개념 이름을 다듬는다. 따옴표와 앞뒤 공백을 빼고, 너무 길면 자른다. 없으면 빈 문자열."""
     text = str(concept or "").strip().strip("'\"‘’“”").strip()
     return text[:CONCEPT_MAX_LENGTH]
+
+
+# 프론트가 보내는 "전에 다룬 개념 이름" 의 최대 개수. store.js 의 KNOWN_CONCEPTS_LIMIT 와 같은 값.
+KNOWN_CONCEPTS_LIMIT = 30
+
+
+def _concept_key(name):
+    """개념 이름을 비교할 때 쓰는 열쇠. 띄어쓰기와 영문 대소문자는 무시한다. (store.js 의 conceptKey 와 같은 규칙)"""
+    return re.sub(r"\s+", "", str(name or "")).lower()
+
+
+def _known_concepts(data):
+    """요청의 concepts(전에 다룬 개념 이름들)를 다듬는다. 글자가 아닌 값과 빈 이름은 빼고, 같은 개념은 한 번만, 최대 KNOWN_CONCEPTS_LIMIT 개."""
+    raw = data.get("concepts")
+    if not isinstance(raw, list):
+        return []
+    names, seen = [], set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        name = _clean_concept(item)
+        key = _concept_key(name)
+        if key and key not in seen:
+            seen.add(key)
+            names.append(name)
+        if len(names) >= KNOWN_CONCEPTS_LIMIT:
+            break
+    return names
+
+
+def _match_known_concept(concept, known_concepts):
+    """Gemini 가 준 개념 이름이 전에 다룬 개념과 띄어쓰기·대소문자만 다르면 전에 쓰던 이름으로 바꾼다."""
+    key = _concept_key(concept)
+    return next((name for name in known_concepts if _concept_key(name) == key), concept) if key else concept
 
 
 # 하쿠가 호칭을 부른 뒤, 이만큼의 대답 동안은 다시 부르지 않는다. (4 = 다섯 번에 한 번쯤)
@@ -711,7 +754,8 @@ def ask_haku():
     # [더 쉽게] / [모르겠어] 버튼이 보낸 정해진 말이면 판별할 내용이 없으므로 정오 판별을 부르지 않는다. (Gemini 1번 아낌)
     # 플래그만 믿지 않고 말도 정해진 문장인지 확인한다. (아무 말에나 easier: true 를 붙여 판별을 건너뛰지 못하게)
     is_button = str(message).strip() in BUTTON_MESSAGES and (data.get("easier") is True or data.get("hint") is True)
-    check_future = None if is_button else _check_executor.submit(_check, message, history)
+    known_concepts = _known_concepts(data)
+    check_future = None if is_button else _check_executor.submit(_check, message, history, known_concepts)
     # [모르겠어] 버튼이면(hint: true) 힌트도 같이 만든다. 하쿠는 정답을 모르므로 힌트는 시스템이 따로 준다.
     hint_future = _check_executor.submit(_make_hint, history) if data.get("hint") is True else None
 
@@ -762,7 +806,7 @@ def ask_haku():
     # 정오 판별 결과는 하쿠의 말과 따로 보낸다.
     # 틀렸으면 chat.js 가 feedback 을 하쿠 말풍선이 아니라 "시스템 알림" 박스로 띄운다.
     # concept 은 이 설명이 다룬 개념 이름이다. 프론트가 취약 개념(gap_records)을 기록할 때 쓴다. (설명이 아니면 빈 문자열)
-    concept = _clean_concept(check.concept)
+    concept = _match_known_concept(_clean_concept(check.concept), known_concepts)
     if not check.is_correct:
         feedback = check.feedback or "방금 설명에 틀린 부분이 있어요."
         # 처음 만든 하쿠의 질문은 틀린 말을 믿고 이어 묻는 질문이라(예: '달이 어떻게 판을 끌어당겨?') 버리고,
@@ -856,7 +900,7 @@ def replace_quota_error(response):
 def check_system():
     """정오 판별만 따로 해보고 싶을 때 쓰는 주소. (채팅에서는 위의 ask_haku 가 하쿠와 동시에 판별한다)
 
-    받는 것:     {message, history?}
+    받는 것:     {message, history?, concepts?}  (concepts = 전에 다룬 개념 이름들. /ask-haku 와 같다)
     돌려주는 것: {ok: true, is_correct: true | false, feedback: "...", concept, is_explanation, level, level_reason}
     """
     data = request.get_json(silent=True) or {}
@@ -868,12 +912,13 @@ def check_system():
         return jsonify(ok=False, error=TOO_LONG_MESSAGE), 400
 
     try:
-        result = _check(message, data.get("history", []))
+        known_concepts = _known_concepts(data)
+        result = _check(message, data.get("history", []), known_concepts)
     except Exception as e:
         return _fail("정오 판별에 실패했어요. 잠시 후 다시 시도해 주세요.", e)
 
     return jsonify(
-        ok=True, is_correct=result.is_correct, feedback=result.feedback, concept=_clean_concept(result.concept),
+        ok=True, is_correct=result.is_correct, feedback=result.feedback, concept=_match_known_concept(_clean_concept(result.concept), known_concepts),
         **_level_fields(result),
     )
 

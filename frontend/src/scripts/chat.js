@@ -77,6 +77,9 @@ let nickname = null;
 // 내 수준 1~5 (users.level_current). 하쿠에게 질문할 때 같이 보내서, 높을수록 하쿠가 더 어렵게 묻게 한다.
 // 설명의 수준을 판단하거나 "더 쉽게" 를 누르면 바뀌므로 그때마다 새 값으로 바꿔 둔다. 못 불러왔으면 null (수준 없이 대화).
 let level = null;
+// 내가 전에 다룬 개념 이름들. 하쿠에게 질문할 때 같이 보내서, 같은 개념이면 같은 이름으로 받는다. (knownConcepts)
+// 막혔던 개념(gap_records)은 처음에 불러오고, 대화에서 새로 받은 개념은 그때그때 더한다.
+let savedConcepts = [];
 
 function escapeHtml(text) {
   const div = document.createElement("div");
@@ -526,6 +529,7 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
     level,
     easier: text === EASIER_MESSAGE,
     hint: text === DONT_KNOW_MESSAGE,
+    concepts: knownConcepts(session),
   });
   clearTimeout(slowTimer);
   if (alertBanner.textContent.includes(SLOW_REPLY_MESSAGE)) hideAlert();
@@ -603,17 +607,45 @@ function recordWrongAnswer(session, text, feedback, concept) {
     .addCorrection(session.id, text, feedback)
     .catch((err) => console.warn("틀린 설명을 저장하지 못했어요:", err));
 
-  const name = concept || session.topic;
-  if (name) {
+  // 개념 이름을 못 받았으면(질문, 인사 등) 기록하지 않는다. 세션 주제를 대신 넣으면 대화 제목이 개념처럼 쌓인다.
+  if (concept) {
+    rememberConcept(concept);
     store
-      .recordGap(name, "wrong")
+      .recordGap(concept, "wrong")
       .catch((err) => console.warn("모르는 개념을 저장하지 못했어요:", err));
   }
 }
 
-/** 세션에서 가장 최근에 설명한 개념 이름. 하나도 없으면(예전 대화 등) 세션 주제. */
+/** 세션에서 가장 최근에 설명한 개념 이름. 하나도 없으면 빈 문자열 (기록하지 않는다). */
 function lastConcept(session) {
-  return session?.messages?.findLast((m) => m.role === "user" && m.concept)?.concept || session?.topic || "";
+  return session?.messages?.findLast((m) => m.role === "user" && m.concept)?.concept || "";
+}
+
+/** 막혔던 개념 목록에 이름을 더한다. (같은 개념이 이미 있으면 그대로) */
+function rememberConcept(name) {
+  if (!name || savedConcepts.some((c) => store.conceptKey(c) === store.conceptKey(name))) return;
+  savedConcepts = [name, ...savedConcepts].slice(0, store.KNOWN_CONCEPTS_LIMIT);
+}
+
+/**
+ * 하쿠에게 보낼 "전에 다룬 개념 이름". 이 대화에서 받은 개념(최근 것부터)과 막혔던 개념을 합친다.
+ * 같은 개념(띄어쓰기·대소문자만 다름)은 한 번만. 최대 store.KNOWN_CONCEPTS_LIMIT 개.
+ */
+function knownConcepts(session) {
+  const fromSession = (session?.messages ?? [])
+    .filter((m) => m.role === "user" && m.concept)
+    .map((m) => m.concept)
+    .reverse();
+  const seen = new Set();
+  const names = [];
+  for (const name of [...fromSession, ...savedConcepts]) {
+    const key = store.conceptKey(name);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    names.push(name);
+    if (names.length >= store.KNOWN_CONCEPTS_LIMIT) break;
+  }
+  return names;
 }
 
 /**
@@ -644,6 +676,7 @@ easierBtn.addEventListener("click", () => {
   // "더 쉽게" 를 눌렀다 = 방금 다루던 개념을 어려워한다. 가장 최근에 설명한 개념을 모르는 개념에 기록한다.
   const concept = lastConcept(activeSession);
   if (concept) {
+    rememberConcept(concept);
     store
       .recordGap(concept, "easy")
       .catch((err) => console.warn("모르는 개념을 저장하지 못했어요:", err));
@@ -663,6 +696,7 @@ dontKnowBtn.addEventListener("click", () => {
   // "모르겠어" 를 눌렀다 = 방금 다루던 개념에서 막혔다. [더 쉽게] 와 똑같이 모르는 개념에 기록한다. (프로필의 "막힘 N번")
   const concept = lastConcept(activeSession);
   if (concept) {
+    rememberConcept(concept);
     store
       .recordGap(concept, "easy")
       .catch((err) => console.warn("모르는 개념을 저장하지 못했어요:", err));
@@ -825,6 +859,13 @@ async function init() {
       level = value;
     })
     .catch((err) => console.warn("수준을 불러오지 못했어요:", err));
+  // 막혔던 개념 이름도 기다리지 않고 불러온다. (못 불러오면 이 대화의 개념만 보낸다)
+  store
+    .getConceptNames()
+    .then((names) => {
+      savedConcepts = names;
+    })
+    .catch((err) => console.warn("개념 이름을 불러오지 못했어요:", err));
 
   // 불러오는 동안 입력을 막는다.
   composerInput.disabled = true;

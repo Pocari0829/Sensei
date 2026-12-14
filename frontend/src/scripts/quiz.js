@@ -18,11 +18,14 @@
 import * as store from "./store.js";
 import { SLOW_NOTICE_MS, generateQuiz, gradeQuiz } from "./api.js";
 import { getLevel } from "./user.js";
+import { openQuizItem, refreshEnergy, showEnergy } from "./energy.js";
 
 // 나중에 채점할 때 쓰려고 받은 정답을 여기 보관해둔다. (화면에는 안 보임)
 let currentQuizItems = [];
 // 지금 화면의 시험지 {items, userAnswers, messageCount}. [채점하기] 가 쓴다.
 let currentQuiz = null;
+// 문제를 만드는 중인지. 다 만들 때까지 [채점하기] 를 막는다. (일부만 먼저 채점하면 "새 문제를 모두 맞혔다" 를 따질 수 없다)
+let isMakingQuiz = false;
 
 // ─────────────────────────────────────────────
 // 답 저장: 사용자가 쓴(고른) 답을 문제마다 DB(quiz_items.user_answer)에 저장한다.
@@ -139,6 +142,9 @@ const FOCUS_MAX_LENGTH = 50;
 // 문제 만들기나 채점이 SLOW_NOTICE_MS(15초) 넘게 걸릴 때 안내 카드에 보여주는 글.
 const SLOW_QUIZ_NOTE = "문제를 만드는 데 시간이 조금 걸리고 있어요. 조금만 더 기다려 주세요...";
 const SLOW_GRADE_NOTE = "채점이 조금 늦어지고 있어요. 조금만 더 기다려 주세요...";
+// 새로 만든 문제를 모두 맞혀서 에너지를 돌려받았을 때 시험지 맨 아래에 보여주는 글.
+const ALL_CORRECT_NOTE = "새 문제를 모두 맞혔어요! 에너지를 돌려받았어요.";
+const MAKING_BUTTON_TEXT = "문제 만드는 중...";
 
 function infoCard(text) {
   return `
@@ -319,7 +325,25 @@ async function setupStuckChip(currentTopic) {
   });
 }
 
+/**
+ * 아직 에너지를 내지 않은 문제를 연다. 채팅에서 미리 만들어 둔 문제가 여기서 열리면서 에너지가 빠진다. (문제마다 한 번만)
+ * 에너지가 모자라면 열지 못한 문제를 시험지에서 감추고 안내 문구를 돌려준다. 문제는 DB 에 남아서 다음에 열 수 있다.
+ */
+async function openUnpaidItems(quiz) {
+  for (const item of quiz.items.filter((it) => !it.isPaid)) {
+    const opened = await openQuizItem(item.id);
+    if (!opened.ok) {
+      quiz.userAnswers = quiz.userAnswers.filter((_, i) => quiz.items[i].isPaid);
+      quiz.items = quiz.items.filter((it) => it.isPaid);
+      return opened.error;
+    }
+    item.isPaid = true;
+  }
+  return "";
+}
+
 async function loadQuiz() {
+  refreshEnergy();
   // 채팅의 [퀴즈 풀기] 가 넘겨준 세션. 없으면(주소로 바로 들어옴) 가장 최근에 대화한 세션.
   const params = new URLSearchParams(window.location.search);
   const sessionId = params.get("session");
@@ -355,6 +379,12 @@ async function loadQuiz() {
     return;
   }
 
+  const shortage = await openUnpaidItems(quiz);
+  if (shortage) {
+    showQuiz(quiz, shortage);
+    return;
+  }
+
   // 만들 문제 수:
   //   시험지가 MIN_QUIZ_ITEMS 개보다 적으면 → 모자란 만큼 (대화가 그대로여도. 채팅에서 미리 만든 1문제 뒤를 채운다)
   //     단, 지금 대화 길이에서 이미 "더 낼 내용이 없다" 를 받았으면 채우지 않는다. (readEmptyMark)
@@ -377,8 +407,18 @@ async function loadQuiz() {
     : quiz.items.length > 0
       ? "문제를 더 만드는 중이에요..."
       : "대화를 바탕으로 문제를 만드는 중이에요...";
+  isMakingQuiz = true;
   showQuiz(quiz, firstNote);
+  try {
+    await makeQuizItems(session, quiz, talk, toMake, focus);
+  } finally {
+    isMakingQuiz = false;
+    updateFooter(quiz);
+  }
+}
 
+/** 문제를 toMake 개까지 하나씩 만들어 보여준다. 실패하거나 낼 내용이 없으면 거기서 멈추고 안내를 남긴다. */
+async function makeQuizItems(session, quiz, talk, toMake, focus) {
   let notice = "";
   for (let made = 0; made < toMake; made += 1) {
     if (made > 0) {
@@ -455,6 +495,13 @@ async function addOneQuizItem(session, quiz, history, scroll, focus = null) {
     return { ok: false, error: `문제를 저장하지 못했어요. 잠시 후 다시 들어와 주세요. (${err.message})` };
   }
 
+  // 새 문제의 에너지를 낸다. 그사이 모자라게 됐으면 보여주지 않고, 다음에 시험지를 열 때 다시 연다.
+  for (const item of savedItems.filter((it) => !it.isPaid)) {
+    const opened = await openQuizItem(item.id);
+    if (!opened.ok) return { ok: false, error: opened.error };
+    item.isPaid = true;
+  }
+
   // 예전 문제는 그대로 두고 뒤에 추가만 한다.
   const before = quiz.items.length;
   quiz.items.push(...savedItems);
@@ -510,7 +557,8 @@ function updateFooter(quiz) {
   if (!submitBtn) return;
   const graded = quiz.items.filter((item) => item.isCorrect === true || item.isCorrect === false);
   const ungraded = quiz.items.length - graded.length;
-  submitBtn.textContent = ungraded > 0 ? "채점하기" : "기록 보기";
+  const doneText = ungraded > 0 ? "채점하기" : "기록 보기";
+  submitBtn.textContent = isMakingQuiz ? MAKING_BUTTON_TEXT : doneText;
 
   const pagerText = document.querySelector(".pager-text");
   if (pagerText && graded.length > 0) {
@@ -543,23 +591,39 @@ async function gradeAll() {
     needGemini.forEach((i, k) => results.set(i, Boolean(res.results[k])));
   }
 
+  const grades = [];
   for (const [i, isCorrect] of results) {
     const item = quiz.items[i];
     item.isCorrect = isCorrect;
     // 채점한 답과 저장된 답이 어긋나지 않게, 기다리던 답 저장은 취소하고 채점 결과와 함께 저장한다.
     clearTimeout(answerSaveTimers.get(item.id));
     answerSaveTimers.delete(item.id);
-    store.saveQuizGrade(item.id, answerOf(i), isCorrect).catch((err) => console.warn("채점 결과를 저장하지 못했어요:", err));
+    grades.push({ id: item.id, answer: answerOf(i), isCorrect });
   }
   applyGrades(quiz);
+  // 새 문제를 모두 맞혔으면 저장하는 순간 DB 가 에너지를 돌려준다. 저장이 끝나면 안내와 에너지 배지에 보여준다.
+  store
+    .saveQuizGrades(quiz.sessionId, grades)
+    .then((energy) => {
+      if (energy) showEnergy(energy);
+      else refreshEnergy();
+      if (!energy) return;
+      // 돌려받지 못했으면 왜 그런지도 알려준다.
+      const correct = grades.filter((g) => g.isCorrect).length;
+      if (energy.rewarded) showGradeNote(ALL_CORRECT_NOTE);
+      else if (correct < grades.length) {
+        showGradeNote(`새 문제 ${grades.length}개 중 ${correct}개를 맞혔어요. 새 문제를 모두 맞혀야 에너지를 돌려받아요.`);
+      }
+    })
+    .catch((err) => console.warn("채점 결과를 저장하지 못했어요:", err));
 }
 
 /**
- * 채점에 실패했을 때 시험지 맨 아래에 안내 카드(문제를 만들 때 쓰는 것과 같은 카드)를 띄운다.
+ * 채점에 실패했거나 문제를 모두 맞혔을 때 시험지 맨 아래에 안내 카드(문제를 만들 때 쓰는 것과 같은 카드)를 띄운다.
  * 예전에는 window.alert 팝업이었는데, 팝업은 화면을 막고 다른 화면의 알림과 모양도 달라서 바꿨다.
  * text 가 비어 있으면 카드를 지운다. (다시 채점을 누를 때)
  */
-function showGradeError(text) {
+function showGradeNote(text) {
   document.getElementById(NOTE_ID)?.remove();
   if (!text) return;
   const cards = document.querySelectorAll(".q-card");
@@ -570,6 +634,10 @@ function showGradeError(text) {
 }
 
 submitBtn?.addEventListener("click", async (e) => {
+  if (isMakingQuiz) {
+    e.preventDefault();
+    return;
+  }
   const hasUngraded = currentQuiz?.items.some((item) => item.isCorrect === null);
   // 채점할 문제가 없으면 원래 링크(학습 기록)로 간다.
   if (!hasUngraded) return;
@@ -578,16 +646,16 @@ submitBtn?.addEventListener("click", async (e) => {
 
   submitBtn.setAttribute("aria-disabled", "true");
   submitBtn.textContent = "채점하는 중...";
-  showGradeError("");
+  showGradeNote("");
   // 15초가 지나도 채점이 안 끝나면 시험지 아래에 "조금만 더 기다려 주세요" 카드를 띄운다. (끝나면 지운다)
-  const slowTimer = setTimeout(() => showGradeError(SLOW_GRADE_NOTE), SLOW_NOTICE_MS);
+  const slowTimer = setTimeout(() => showGradeNote(SLOW_GRADE_NOTE), SLOW_NOTICE_MS);
   try {
     await gradeAll();
     clearTimeout(slowTimer);
-    showGradeError("");
+    showGradeNote("");
   } catch (err) {
     clearTimeout(slowTimer);
-    showGradeError(`채점하지 못했어요. 잠시 후 다시 눌러 주세요. (${err.message})`);
+    showGradeNote(`채점하지 못했어요. 잠시 후 다시 눌러 주세요. (${err.message})`);
     updateFooter(currentQuiz);
   } finally {
     submitBtn.removeAttribute("aria-disabled");

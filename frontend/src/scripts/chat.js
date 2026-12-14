@@ -9,6 +9,7 @@
 
 import * as store from "./store.js";
 import { SLOW_NOTICE_MS, askHaku, generateQuiz } from "./api.js";
+import { chatEnergyShortage, refreshEnergy, showEnergy } from "./energy.js";
 import { applyAnswerLevel, getLevel, getNickname, getSurvey, lowerLevel } from "./user.js";
 import { NICKNAME_PAGE, getCurrentUser } from "./auth.js";
 
@@ -50,6 +51,9 @@ const SLOW_REPLY_MESSAGE = "하쿠가 생각이 조금 길어지고 있어요. �
 // [퀴즈 풀기] 를 눌렀는데 문제를 만드는 데 SLOW_NOTICE_MS 넘게 걸릴 때 버튼에 보여주는 글.
 const SLOW_QUIZ_BUTTON_TEXT = "조금만 더 기다려 주세요...";
 const DONT_KNOW_MESSAGE = "음... 모르겠어. 힌트를 줄 수 있어?";
+
+// [멈추기] 를 누른 뒤 남은 에너지를 다시 읽기까지 기다리는 시간. 하쿠의 대답은 보통 1~3초면 끝난다.
+const STOPPED_ENERGY_REFRESH_MS = 5000;
 
 // 직접 설명을 이만큼 해야 [퀴즈 풀기] 를 누를 수 있다. (기획서 예상 문제점 ③: 설명이 거의 없으면 낼 문제가 없다)
 const MIN_EXPLANATIONS_FOR_QUIZ = 3;
@@ -457,28 +461,35 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
   let sentMessage = null;
   let sentSession = null;
 
-  // [멈추기]로 취소됐으면: 보낸 말을 "안 보낸 것" 으로 되돌리고 끝낸다.
+  // 보낸 말을 "안 보낸 것" 으로 되돌리고 끝낸다. ([멈추기] 를 눌렀을 때, 에너지가 모자랄 때)
   //   예전에는 멈춘 말이 대화에 남아서 설명 횟수에 들어가고, 다음 말을 보내면 하쿠가 멈춘 말에 대답했다.
   //   그래서 멈춘 말은 대화와 DB 에서 빼고, 직접 쓴 말이면 입력칸에 되돌려 놓는다. (버튼으로 보낸 말은 되돌리지 않는다)
-  //   캐릭터 화면의 "..." 는 원래 모습(직전 하쿠의 말)으로 되돌린다. 늦게 오는 대답은 받지 않는다 (요청 자체를 취소했다).
+  //   캐릭터 화면의 "..." 는 원래 모습(직전 하쿠의 말)으로 되돌린다.
+  const undoSend = () => {
+    if (!sentMessage || sentSession?.messages.at(-1) !== sentMessage) {
+      render();
+      finish();
+      return;
+    }
+    sentSession.messages.pop();
+    // 첫 말이었으면 그 말로 지은 주제 이름도 지운다. (다음에 보내는 첫 말로 다시 짓는다)
+    if (sentSession.messages.length === 0) sentSession.topic = null;
+    const typedByUser = text !== EASIER_MESSAGE && text !== DONT_KNOW_MESSAGE;
+    if (typedByUser && !composerInput.value.trim()) composerInput.value = text;
+    render();
+    // 저장이 끝난 뒤에 다음 말을 보낼 수 있게 한다. (바로 보내면 두 저장의 순서가 뒤바뀌어 새 말이 지워질 수 있다)
+    store
+      .saveSession(sentSession)
+      .catch((err) => console.warn("멈춘 말을 대화에서 빼지 못했어요:", err))
+      .finally(finish);
+  };
+
+  // [멈추기]로 취소됐으면 되돌린다. 늦게 오는 대답은 받지 않는다 (요청 자체를 취소했다).
   const stopIfAborted = () => {
     if (!controller.signal.aborted) return false;
-    if (sentMessage && sentSession?.messages.at(-1) === sentMessage) {
-      sentSession.messages.pop();
-      // 첫 말이었으면 그 말로 지은 주제 이름도 지운다. (다음에 보내는 첫 말로 다시 짓는다)
-      if (sentSession.messages.length === 0) sentSession.topic = null;
-      const typedByUser = text !== EASIER_MESSAGE && text !== DONT_KNOW_MESSAGE;
-      if (typedByUser && !composerInput.value.trim()) composerInput.value = text;
-      render();
-      // 저장이 끝난 뒤에 다음 말을 보낼 수 있게 한다. (바로 보내면 두 저장의 순서가 뒤바뀌어 새 말이 지워질 수 있다)
-      store
-        .saveSession(sentSession)
-        .catch((err) => console.warn("멈춘 말을 대화에서 빼지 못했어요:", err))
-        .finally(finish);
-      return true;
-    }
-    render();
-    finish();
+    undoSend();
+    // 이미 백엔드로 간 말은 하쿠가 끝까지 대답을 만들므로 에너지도 빠진다. 그 무렵에 다시 읽어서 숫자를 맞춘다.
+    setTimeout(refreshEnergy, STOPPED_ENERGY_REFRESH_MS);
     return true;
   };
 
@@ -488,6 +499,13 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
     showAlert(message);
     finish();
   };
+
+  // 에너지가 없으면 대화에 남기지 않고 바로 알려준다.
+  const shortage = await chatEnergyShortage();
+  if (shortage) {
+    stopWithAlert(shortage);
+    return;
+  }
 
   // 첫 메시지면 이때 DB 에 세션을 만든다.
   if (!activeSession) {
@@ -534,6 +552,15 @@ async function sendMessage(rawText, { skipLevel = false } = {}) {
   clearTimeout(slowTimer);
   if (alertBanner.textContent.includes(SLOW_REPLY_MESSAGE)) hideAlert();
   if (stopIfAborted()) return;
+
+  // 다른 탭에서 에너지를 다 쓴 경우 등. 하쿠가 대답하지 않았으므로 보낸 말도 되돌린다.
+  if (result.no_energy) {
+    undoSend();
+    showAlert(result.error);
+    refreshEnergy();
+    return;
+  }
+  showEnergy(result.energy);
 
   // 응답을 받자마자 일단 캐릭터 화면을 "..." 가 아닌 평소 모습으로 되돌려 둔다.
   // (성공하면 바로 아래에서 새 말로 다시 그린다. 실패해도 "..." 가 그대로 남지 않는다)
@@ -671,8 +698,16 @@ composerForm.addEventListener("submit", (e) => {
   sendMessage(composerInput.value);
 });
 
-easierBtn.addEventListener("click", () => {
-  if (isSending) return;
+/** 대화할 에너지가 없으면 알림을 띄우고 true. (버튼이 보낼 말을 보내기 전에 본다) */
+async function blockedByEnergy() {
+  const shortage = await chatEnergyShortage();
+  if (shortage) showAlert(shortage);
+  return Boolean(shortage);
+}
+
+easierBtn.addEventListener("click", async () => {
+  // 에너지가 없으면 보내지 못하므로, 개념 기록과 수준 낮추기도 하지 않는다. (확인하는 사이에 보내기 시작했을 수 있어 두 번 본다)
+  if (isSending || (await blockedByEnergy()) || isSending) return;
   // "더 쉽게" 를 눌렀다 = 방금 다루던 개념을 어려워한다. 가장 최근에 설명한 개념을 모르는 개념에 기록한다.
   const concept = lastConcept(activeSession);
   if (concept) {
@@ -691,8 +726,8 @@ easierBtn.addEventListener("click", () => {
     .catch((err) => console.warn("수준을 낮추지 못했어요:", err));
   sendMessage(EASIER_MESSAGE, { skipLevel: true });
 });
-dontKnowBtn.addEventListener("click", () => {
-  if (isSending) return;
+dontKnowBtn.addEventListener("click", async () => {
+  if (isSending || (await blockedByEnergy()) || isSending) return;
   // "모르겠어" 를 눌렀다 = 방금 다루던 개념에서 막혔다. [더 쉽게] 와 똑같이 모르는 개념에 기록한다. (프로필의 "막힘 N번")
   const concept = lastConcept(activeSession);
   if (concept) {
@@ -709,6 +744,7 @@ dontKnowBtn.addEventListener("click", () => {
 //   [퀴즈 풀기] 가 열리면(설명 MIN_EXPLANATIONS_FOR_QUIZ 번 이상) 그 대화에 아직 문제가 하나도 없을 때,
 //   하쿠의 대답 직후 화면 뒤에서 첫 문제를 만들어 DB 에 저장해 둔다. (대화마다 한 번만)
 //   그러면 [퀴즈 풀기] 를 눌렀을 때 시험지가 기다림 없이 바로 뜬다.
+//   만들 때는 에너지를 빼지 않는다. [퀴즈 풀기] 를 눌러 시험지 화면에서 열 때 뺀다. (quiz.js 의 openUnpaidItems)
 //   저장하는 방식(addQuizItems 의 messageCount)은 quiz.js 와 같아서, 그 뒤로 대화가 더 이어졌으면
 //   시험지 화면이 미리 만든 문제를 바로 보여주고, 최소 문제 수(quiz.js 의 MIN_QUIZ_ITEMS)까지 이어서 만든다.
 // ─────────────────────────────────────────────
@@ -773,7 +809,9 @@ quizBtn.addEventListener("click", async () => {
 // 시험지에서 뒤로 가기로 돌아오면 브라우저가 이 페이지를 그대로 되살린다.
 // 그때 버튼이 "문제 준비 중..." 으로 잠겨 있지 않게 다시 그린다.
 window.addEventListener("pageshow", (e) => {
-  if (e.persisted) updateQuizBtn();
+  if (!e.persisted) return;
+  updateQuizBtn();
+  refreshEnergy();
 });
 
 // ─────────────────────────────────────────────
@@ -859,6 +897,8 @@ async function init() {
       level = value;
     })
     .catch((err) => console.warn("수준을 불러오지 못했어요:", err));
+  // 에너지도 기다리지 않고 불러온다.
+  refreshEnergy();
   // 막혔던 개념 이름도 기다리지 않고 불러온다. (못 불러오면 이 대화의 개념만 보낸다)
   store
     .getConceptNames()

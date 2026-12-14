@@ -36,11 +36,13 @@ from pydantic import BaseModel, Field
 # 저장소 맨 위에서 실행할 때(python -m backend.app, gunicorn backend.app:app, 테스트)는 backend 패키지로,
 # Vercel 처럼 backend 폴더가 프로젝트 맨 위일 때는 같은 폴더의 파일로 불러온다. (DEPLOY.md)
 try:
+    import backend.energy as energy
     import backend.prompts as prompts
     import backend.security as security
 except ModuleNotFoundError as e:
     if e.name != "backend":
         raise
+    import energy
     import prompts
     import security
 
@@ -244,6 +246,13 @@ def _fail(message, e, status=500):
     if _is_quota_error(e):
         return jsonify(ok=False, error=QUOTA_MESSAGE), 429
     return jsonify(ok=False, error=message), status
+
+
+def _energy_fail(e):
+    """에너지가 모자라거나 확인하지 못했을 때의 응답. 모자란 경우(402)에는 no_energy 를 붙여서 화면이 구분하게 한다."""
+    if e.status != 402:
+        return jsonify(ok=False, error=e.message), e.status
+    return jsonify(ok=False, error=e.message, no_energy=True), e.status
 
 
 def _history_to_contents(history, include_system=False, limit=CHAT_HISTORY_LIMIT):
@@ -722,9 +731,19 @@ def _level_fields(check):
     return {"is_explanation": check.is_explanation, "level": level, "level_reason": check.level_reason}
 
 
+def _haku_reply(check, **fields):
+    """하쿠의 대답을 보낸다. 대답이 다 준비된 이때 대화 에너지를 빼고, 남은 에너지(energy)를 같이 보낸다. (backend/energy.py)"""
+    try:
+        status = energy.spend_chat(request.headers)
+    except energy.EnergyError as e:
+        return _energy_fail(e)
+    left = {"energy": status} if status else {}
+    return jsonify(ok=True, **fields, **_level_fields(check), **left)
+
+
 @app.post("/ask-haku")
 def ask_haku():
-    """하쿠 꼬리질문 반환"""
+    """하쿠 꼬리질문 반환. 하쿠가 대답하면 에너지를 1개 쓴다. (모자라면 Gemini 를 부르지 않고 402)"""
     # 프론트가 보낸 JSON을 파이썬 딕셔너리로 변환
     data = request.get_json(silent=True) or {}
 
@@ -760,6 +779,12 @@ def ask_haku():
         return jsonify(ok=False, error="message 가 비어 있습니다."), 400
     if _too_long(message):
         return jsonify(ok=False, error=TOO_LONG_MESSAGE), 400
+
+    # 에너지가 있는지 먼저 본다. 여기서는 확인만 하고, 하쿠가 대답한 뒤에 뺀다. (_haku_reply)
+    try:
+        energy.require_chat(request.headers)
+    except energy.EnergyError as e:
+        return _energy_fail(e)
 
     # 정오 판별을 먼저 다른 일꾼에게 맡겨 두고, 그동안 하쿠를 부른다.
     # 예전에는 판별이 끝나야 하쿠를 불러서, 기다리는 시간이 둘을 더한 만큼이었다.
@@ -808,6 +833,7 @@ def ask_haku():
         return jsonify(ok=False, error=QUOTA_MESSAGE if _is_quota_error(e) else busy)
 
     # 학습과 상관없는 말이면 하쿠의 대답은 버리고 경고만 보낸다. (chat.js 가 시스템 알림으로 띄운다)
+    # 하쿠가 대답한 것이 아니므로 에너지도 빼지 않는다.
     if check.is_off_topic:
         return jsonify(ok=True, off_topic=True, warning=OFF_TOPIC_MESSAGE)
 
@@ -815,7 +841,7 @@ def ask_haku():
     if hint_future is not None:
         hint = hint_future.result()
         if hint:
-            return jsonify(ok=True, question=question, is_correct=True, concept="", hint=hint, **_level_fields(check))
+            return _haku_reply(check, question=question, is_correct=True, concept="", hint=hint)
 
     # 정오 판별 결과는 하쿠의 말과 따로 보낸다.
     # 틀렸으면 chat.js 가 feedback 을 하쿠 말풍선이 아니라 "시스템 알림" 박스로 띄운다.
@@ -832,10 +858,8 @@ def ask_haku():
         except Exception as e:
             app.logger.warning("틀린 설명에 대한 하쿠의 질문을 받지 못해서 기본 문장을 씀: %s", e)
             question = HAKU_RETHINK_FALLBACK
-        return jsonify(
-            ok=True, question=question, is_correct=False, feedback=feedback, concept=concept, **_level_fields(check)
-        )
-    return jsonify(ok=True, question=question, is_correct=True, concept=concept, **_level_fields(check))
+        return _haku_reply(check, question=question, is_correct=False, feedback=feedback, concept=concept)
+    return _haku_reply(check, question=question, is_correct=True, concept=concept)
 
 
 # ─────────────────────────────────────────────
@@ -1014,6 +1038,8 @@ def generate_quiz():
         type 이 "choice"(객관식)면 choices 에 보기들이 오고, answers 에는 정답 보기 1개만 담긴다.
         대화에 문제로 낼 내용이 없으면 items 가 빈 목록이고, Gemini 가 깨진 문제를 주면 ok: false 다.
         맨 뒤(마지막 수단) 모델로 만들었으면 notice 에 QUIZ_FALLBACK_NOTICE 가 같이 온다.
+        에너지가 문제 한 개 값(3개)보다 적으면 Gemini 를 부르지 않고 402 (no_energy: true) 다.
+        에너지를 빼는 것은 여기가 아니라 사용자가 시험지 화면에서 문제를 열 때다. (backend/energy.py)
     """
     data = request.get_json(silent=True) or {}
     history = data.get("history", [])
@@ -1021,6 +1047,11 @@ def generate_quiz():
 
     if not contents:
         return jsonify(ok=False, error="대화 기록이 없어서 문제를 만들 수 없어요."), 400
+
+    try:
+        energy.require_quiz(request.headers)
+    except energy.EnergyError as e:
+        return _energy_fail(e)
 
     # 이미 낸 문제들 (선택). 프론트가 보내주면 그것과 겹치지 않는 새 문제를 만들게 한다.
     # 시험지에 문제가 쌓여 갈 때, 같은 문제가 또 나오지 않게 하기 위한 것.

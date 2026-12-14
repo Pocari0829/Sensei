@@ -46,11 +46,14 @@ async function authHeaders() {
  *   hint: [모르겠어] 버튼으로 보낸 말이면 true. 백엔드가 힌트도 같이 만든다.
  *   concepts: 사용자가 전에 다룬 개념 이름들. 같은 개념이면 이 이름 그대로 concept 으로 돌려받는다. (이름이 제각각 쌓이지 않게)
  * @returns {Promise<{ok: true, question: string, is_correct: boolean, feedback?: string,
- *                    is_explanation?: boolean, level?: number, level_reason?: string} | {ok: false, error: string, aborted?: true}>}
+ *                    is_explanation?: boolean, level?: number, level_reason?: string,
+ *                    energy?: object} | {ok: false, error: string, aborted?: true, no_energy?: true}>}
  *   is_correct 가 false 면 feedback 이 정오 판별 알림이다. (하쿠의 말이 아니라 "시스템 알림" 박스에 띄운다)
  *   is_explanation / level / level_reason 은 이 설명의 수준(1~5)이다. 정오 판별과 같은 호출에서 같이 판단한다.
  *     is_explanation 이 false(질문, "모르겠어", 한 단어 답, 버튼으로 보낸 말)면 level 은 쓰지 않는다.
+ *   energy 는 이번 대화로 1개를 쓰고 남은 에너지다. (energy.js 의 showEnergy) 에너지를 쓰지 않으면 없다.
  *   멈추기로 취소됐으면 aborted: true 다. (오류가 아니므로 알림을 띄우지 않는다)
+ *   에너지가 모자라면 no_energy: true 다. (하쿠를 부르지 않았고 에너지도 그대로다)
  */
 export async function askHaku(
   message,
@@ -74,6 +77,8 @@ export async function askHaku(
       throw new Error(`서버 응답을 읽을 수 없어요 (HTTP ${res.status})`);
     }
 
+    // 에너지가 모자라서 하쿠를 부르지 않았다. (backend/energy.py)
+    if (data.no_energy) return { ok: false, error: data.error, no_energy: true };
     if (!res.ok || !data.ok) {
       throw new Error(data.error || `요청이 실패했어요 (HTTP ${res.status})`);
     }

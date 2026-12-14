@@ -1021,6 +1021,33 @@ body[data-page="quiz-list"] .scroll {
   align-items: center;
   gap: 6px;
 }
+/* 남은 에너지 (energy.js). 채팅은 대화 전에 제목이 없어도 오른쪽 끝에 붙는다 */
+.energy-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 6px 12px 6px 9px;
+  border-radius: 999px;
+  background: var(--surface-tint);
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.energy-badge[hidden] {
+  display: none;
+}
+.energy-badge svg {
+  width: 14px;
+  height: 14px;
+}
+/* 문제 한 개를 열 만큼도 남지 않았을 때 */
+.energy-badge--low {
+  background: #fdecec;
+  color: #c8363b;
+}
 .quiz-title {
   font-size: 24px;
   font-weight: 700;

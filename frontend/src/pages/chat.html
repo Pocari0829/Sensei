@@ -22,6 +22,11 @@
         </button>
         <!-- 첫 메시지를 보내면 주제 이름이 보인다. 주제 이름 수정/삭제는 학습 기록 화면에서 한다 -->
         <h1 class="topbar__title" id="topic-header" hidden><span id="topic-name">주제</span></h1>
+        <!-- 남은 에너지. energy.js 가 채우고 켠다 -->
+        <span class="energy-badge" id="energy-badge" role="img" hidden>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z" /></svg>
+          <span class="energy-badge__count"></span>
+        </span>
       </header>
 
       <!--

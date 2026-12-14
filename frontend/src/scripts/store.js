@@ -319,11 +319,14 @@ export async function getProfileStats() {
 // 퀴즈 (quiz_items: 문제 하나가 한 행)
 // ─────────────────────────────────────────────
 
-const QUIZ_COLUMNS = "id, type, question, answers, choices, user_answer, message_count, is_correct";
+// 칸 이름을 적지 않고 모두 읽는 이유: energy_paid 칸을 만드는 SQL(supabase/2026-12-14_energy.sql)을
+// 실행하기 전에도 오류 없이 읽으려고.
+const QUIZ_COLUMNS = "*";
 
 /**
- * DB 의 quiz_items 행을 화면 코드가 쓰는 문제 모양 {id, type, question, answers, choices, isCorrect} 으로 바꾼다.
+ * DB 의 quiz_items 행을 화면 코드가 쓰는 문제 모양 {id, type, question, answers, choices, isCorrect, isPaid} 으로 바꾼다.
  * isCorrect 는 채점 결과. 아직 채점하지 않았으면 null.
+ * isPaid 는 에너지를 내고 연 문제인지. (energy.js)
  */
 function toQuizItem(row) {
   return {
@@ -333,6 +336,7 @@ function toQuizItem(row) {
     answers: row.answers ?? [],
     choices: row.choices ?? undefined,
     isCorrect: row.is_correct ?? null,
+    isPaid: row.energy_paid !== false,
   };
 }
 
@@ -341,6 +345,7 @@ function toQuizItem(row) {
  *   items        지금까지 만든 문제 전부 (만든 순서대로)
  *   userAnswers  문제마다 사용자가 쓴(고른) 답 (items 와 같은 순서)
  *   messageCount 마지막으로 문제를 만들 때의 대화 메시지 수
+ *   sessionId    이 시험지의 세션 (채점 결과를 저장할 때 쓴다)
  */
 export async function getQuiz(sessionId) {
   const { data, error } = await supabase
@@ -351,6 +356,7 @@ export async function getQuiz(sessionId) {
   if (error) throw error;
 
   return {
+    sessionId,
     items: data.map(toQuizItem),
     userAnswers: data.map((row) => row.user_answer ?? ""),
     messageCount: Math.max(0, ...data.map((row) => row.message_count ?? 0)),
@@ -398,13 +404,29 @@ export async function addQuizItems(sessionId, items, messageCount) {
   return data.map(toQuizItem);
 }
 
-/** 채점 결과(맞았는지)를 저장한다. 채점할 때의 답도 같이 저장해서, 채점한 답과 저장된 답이 어긋나지 않게 한다. */
-export async function saveQuizGrade(itemId, answer, isCorrect) {
-  const { error } = await supabase
-    .from("quiz_items")
-    .update({ user_answer: answer, is_correct: isCorrect })
-    .eq("id", itemId);
-  if (error) throw error;
+/**
+ * 채점 결과를 한 번에 저장한다. 채점할 때의 답도 같이 저장해서, 채점한 답과 저장된 답이 어긋나지 않게 한다.
+ * 새로 만든 문제를 모두 맞혔으면 저장하는 순간 DB 가 에너지를 돌려준다. (supabase/2026-12-14_energy.sql 의 grade_quiz_items)
+ * @param {{id: string, answer: string, isCorrect: boolean}[]} grades
+ * @returns {Promise<object|null>} 지금 에너지 + rewarded(이번에 돌려받았는지). SQL 을 실행하기 전이면 null.
+ */
+export async function saveQuizGrades(sessionId, grades) {
+  const { data, error } = await supabase.rpc("grade_quiz_items", {
+    p_session_id: sessionId,
+    p_results: grades.map((g) => ({ id: g.id, answer: g.answer, correct: g.isCorrect })),
+  });
+  if (!error) return data;
+  if (error.code !== "PGRST202") throw error;
+
+  // 함수가 아직 없으면(SQL 실행 전) 문제마다 따로 저장한다.
+  const results = await Promise.all(
+    grades.map((g) =>
+      supabase.from("quiz_items").update({ user_answer: g.answer, is_correct: g.isCorrect }).eq("id", g.id),
+    ),
+  );
+  const failed = results.find((r) => r.error);
+  if (failed) throw failed.error;
+  return null;
 }
 
 /** 문제 하나에 사용자가 쓴(고른) 답을 저장한다. */

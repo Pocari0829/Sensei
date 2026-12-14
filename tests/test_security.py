@@ -10,7 +10,7 @@ import pytest
 import requests
 
 from backend import app as A
-from backend import security
+from backend import energy, security
 from conftest import check_result
 
 GOOD = "good-token"
@@ -36,6 +36,8 @@ def supabase(monkeypatch):
         return SimpleNamespace(status_code=401, json=lambda: {})
 
     monkeypatch.setattr(security.requests, "get", fake_get)
+    # 에너지는 여기서 보지 않는다. (test_energy.py) 에너지 기능이 꺼진 것으로 둔다.
+    monkeypatch.setattr(energy, "_call", lambda name, headers: None)
     return state
 
 

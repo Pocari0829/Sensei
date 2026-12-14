@@ -185,7 +185,7 @@ listEl.addEventListener("submit", async (e) => {
   render();
 });
 
-// 휴지통 버튼: 물어본 뒤 세션을 목록에서 숨기고 다시 그린다. (DB 에서는 지우지 않는다. store.hideSession 참고)
+// 휴지통 버튼: "정말 삭제할까요?" 를 물어본 뒤, 확인하면 세션을 목록에서 숨기고 다시 그린다. (DB 에서는 지우지 않는다. store.hideSession 참고)
 listEl.addEventListener("click", async (e) => {
   const btn = e.target.closest(".session__delete");
   if (!btn) return;
@@ -194,7 +194,7 @@ listEl.addEventListener("click", async (e) => {
     btn.closest(".session")?.querySelector(".session__topic")?.textContent ??
     "";
   if (
-    !window.confirm(`'${topic}' 학습 기록을 삭제할까요?
+    !window.confirm(`'${topic}' 학습 기록을 정말 삭제할까요?
 목록과 채팅에서 더 이상 볼 수 없어요.`)
   )
     return;

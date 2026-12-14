@@ -106,8 +106,34 @@ function quizCard(item, index) {
 // 안내 카드("만드는 중이에요..." 같은 글)는 화면에 하나만 있고, 이 id 로 찾는다.
 const NOTE_ID = "quiz-note";
 
-// 시험지에 있어야 하는 최소 문제 수. 이보다 적으면 대화가 그대로여도 모자란 만큼 만든다.
-const MIN_QUIZ_ITEMS = 1;
+// 시험지에 있어야 하는 최소 문제 수. 이보다 적으면 대화가 그대로여도 모자란 만큼 만든다. (팀 논의 D3, 2026-12-14 에 3개로 결정)
+// 채팅에서 미리 만든 1문제가 먼저 보이고, 나머지는 시험지 화면에서 하나씩 이어서 만든다.
+const MIN_QUIZ_ITEMS = 3;
+
+// 대화가 짧아서 3문제를 다 못 만들 때가 있다. (백엔드가 "낼 내용이 더 없다" 고 답함)
+// 그때 대화 길이를 이 브라우저에 적어 두고, 대화가 그대로인 동안에는 모자란 문제를 다시 만들지 않는다.
+// 적어 두지 않으면 시험지를 열 때마다 Gemini 를 불러서 같은 "못 만들었어요" 를 받는다.
+function emptyMarkKey(sessionId) {
+  return `sensei.quiz-empty.${sessionId}`;
+}
+
+/** 이 세션에서 "더 낼 내용이 없다" 를 받았을 때의 대화 길이. 없으면 -1. */
+function readEmptyMark(sessionId) {
+  try {
+    const value = localStorage.getItem(emptyMarkKey(sessionId));
+    return value === null ? -1 : Number(value);
+  } catch {
+    return -1;
+  }
+}
+
+function writeEmptyMark(sessionId, talkLength) {
+  try {
+    localStorage.setItem(emptyMarkKey(sessionId), String(talkLength));
+  } catch {
+    // 저장소가 막혀 있으면(시크릿 모드 등) 다음에 한 번 더 시도할 뿐이다.
+  }
+}
 // 개념 이름(?focus=)의 최대 길이. 주소에 긴 글을 넣어도 백엔드로 그대로 가지 않게. (백엔드의 FOCUS_MAX_CHARS 와 같은 값)
 const FOCUS_MAX_LENGTH = 50;
 // 문제 만들기나 채점이 SLOW_NOTICE_MS(15초) 넘게 걸릴 때 안내 카드에 보여주는 글.
@@ -330,12 +356,14 @@ async function loadQuiz() {
   }
 
   // 만들 문제 수:
-  //   시험지가 MIN_QUIZ_ITEMS 개보다 적으면 → 모자란 만큼 (대화가 그대로여도. 예전에 하나만 만들어졌을 때 채운다)
+  //   시험지가 MIN_QUIZ_ITEMS 개보다 적으면 → 모자란 만큼 (대화가 그대로여도. 채팅에서 미리 만든 1문제 뒤를 채운다)
+  //     단, 지금 대화 길이에서 이미 "더 낼 내용이 없다" 를 받았으면 채우지 않는다. (readEmptyMark)
   //   충분하면 → 마지막으로 문제를 만든 뒤에 대화가 늘었을 때만 1개
   //   대화도 그대로면(새로고침, 그냥 다시 들어옴) 저장된 문제만 보여주고 Gemini 를 부르지 않는다.
   //   "다시 볼 개념" 에서 들어왔으면(focus) → 대화가 그대로여도 그 개념 문제를 1개. (첫 번째로 만드는 문제가 그 개념 문제)
   const hasNewTalk = talk.length > quiz.messageCount;
-  const toMake = Math.max(MIN_QUIZ_ITEMS - quiz.items.length, hasNewTalk || focus ? 1 : 0);
+  const topUp = readEmptyMark(session.id) === talk.length ? 0 : MIN_QUIZ_ITEMS - quiz.items.length;
+  const toMake = Math.max(topUp, hasNewTalk || focus ? 1 : 0);
   if (toMake === 0) {
     showQuiz(quiz);
     return;
@@ -375,6 +403,8 @@ async function loadQuiz() {
     }
 
     // 실패하거나 낼 내용이 없으면 거기서 멈춘다. 이미 만든 문제는 화면과 DB 에 그대로 남는다.
+    // 낼 내용이 없었으면 대화 길이를 적어 둬서, 대화가 늘기 전에는 다시 부르지 않는다.
+    if (result.empty) writeEmptyMark(session.id, talk.length);
     if (!result.ok) {
       setNote(result.error);
       return;

@@ -27,18 +27,25 @@
   --foreground: #1c2541;
   --card: #ffffff;
   --primary: #0075e5;
+  --primary-dark: color-mix(in srgb, var(--primary) 80%, black); /* 듀오링고식 "누르는 버튼" 아래쪽 짙은 테두리 */
   --primary-fg: #fbfcff;
   --muted-fg: #80869c;
   --surface-tint: #eaf1fe;
   --border: #e2e8f6;
   --input-bg: #f5f5f5; /* 회색 알약 입력창 배경 — 입력창 색은 여기서만 바꾼다 */
+  --gray-btn: #f0f0f0; /* 보조(흰/회색) 3D 버튼 배경 */
+  --gray-btn-dark: #cfd2d6; /* 보조 3D 버튼 아래쪽 테두리 */
   --kakao: #fee500;
   --kakao-fg: #3c2f16;
   --signal: #34c759;
+  --radius-card: 20px; /* 카드류 공통 둥근 정도 (듀오링고식: 그림자보다 두꺼운 테두리로 입체감) */
   --font-brand: "GmarketSans", "Pretendard", system-ui, sans-serif;
   --shadow-soft: 0 1px 2px rgba(28, 37, 65, 0.04), 0 6px 16px -8px rgba(30, 58, 138, 0.16);
   --shadow-bubble: 0 8px 20px -8px rgba(0, 117, 229, 0.45);
   --shadow-phone: 0 24px 60px -24px rgba(30, 58, 138, 0.35);
+  /* 듀오링고식 "누르는 버튼": 아래쪽에 짙은 색 테두리(두께 4px)가 깔려 있다가, 누르면 그 안으로 파묻힌다 */
+  --shadow-3d: 0 4px 0 0 var(--primary-dark);
+  --shadow-3d-gray: 0 4px 0 0 var(--gray-btn-dark);
 }
 
 * {
@@ -192,10 +199,14 @@ body[data-page="quiz-list"] .scroll {
 .icon-btn--primary {
   background: var(--primary);
   color: var(--primary-fg);
-  box-shadow: var(--shadow-bubble);
+  box-shadow: var(--shadow-3d);
+  transition:
+    transform 0.08s ease,
+    box-shadow 0.08s ease;
 }
 .icon-btn--primary:active {
-  opacity: 0.85;
+  transform: translateY(4px);
+  box-shadow: 0 0 0 0 var(--primary-dark);
 }
 .icon-btn--sm {
   width: 28px;
@@ -267,9 +278,10 @@ body[data-page="quiz-list"] .scroll {
   border-radius: 16px;
 }
 .bubble--sensei {
+  border: 2px solid var(--border);
   border-bottom-left-radius: 6px;
   background: var(--card);
-  box-shadow: var(--shadow-soft);
+  box-shadow: none;
 }
 .bubble--user {
   border-bottom-right-radius: 6px;
@@ -369,6 +381,7 @@ body[data-page="quiz-list"] .scroll {
 .composer input::placeholder {
   color: #8d8d8d;
 }
+/* 전송 버튼만 다른 버튼들과 달리 3D(누르는) 효과 없이 평평한 2D 원으로 둔다 */
 .send {
   display: grid;
   place-items: center;
@@ -382,7 +395,7 @@ body[data-page="quiz-list"] .scroll {
   cursor: pointer;
 }
 .send:active {
-  opacity: 0.85;
+  opacity: 0.8;
 }
 .send:disabled {
   opacity: 0.5;
@@ -390,6 +403,8 @@ body[data-page="quiz-list"] .scroll {
 .send img {
   width: 18px;
   height: 18px;
+  position: relative;
+  left: -1px; /* 종이비행기 아이콘이 살짝 오른쪽으로 치우쳐 보여서 1px 왼쪽으로 */
 }
 /* 하쿠가 대답을 만드는 중: 보내기 화살표 대신 흰 네모(멈추기) */
 .send__stop {
@@ -406,7 +421,8 @@ body[data-page="quiz-list"] .scroll {
   display: block;
 }
 
-/* 버튼 */
+/* 버튼 — 듀오링고식 "누르는 버튼": 평소엔 아래에 짙은 테두리(4px)가 깔려 있다가,
+   누르면 버튼이 그 안으로 4px 파묻힌다(transform + box-shadow 동시에 줄어듦) */
 .pill {
   display: inline-flex;
   align-items: center;
@@ -416,33 +432,49 @@ body[data-page="quiz-list"] .scroll {
   font: inherit;
   font-size: 12px;
   font-weight: 700;
-  border: 1px solid var(--border);
+  border: 2px solid var(--border);
   border-radius: 999px;
   background: var(--card);
   color: var(--foreground);
   cursor: pointer;
   text-decoration: none;
+  box-shadow: var(--shadow-3d-gray);
+  transition:
+    transform 0.08s ease,
+    box-shadow 0.08s ease;
 }
 .pill:active {
-  opacity: 0.7;
+  transform: translateY(4px);
+  box-shadow: 0 0 0 0 var(--gray-btn-dark);
 }
 .pill:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+  transform: none;
+  box-shadow: var(--shadow-3d-gray);
 }
 .pill--primary {
   border-color: transparent;
   background: var(--primary);
   color: var(--primary-fg);
-  box-shadow: var(--shadow-bubble);
+  box-shadow: var(--shadow-3d);
+}
+.pill--primary:active {
+  box-shadow: 0 0 0 0 var(--primary-dark);
+}
+.pill--primary:disabled {
+  box-shadow: var(--shadow-3d);
 }
 .pill--ghost {
   border-color: transparent;
   background: none;
   color: var(--muted-fg);
+  box-shadow: none;
 }
 .pill--ghost:active {
+  transform: none;
   opacity: 0.6;
+  box-shadow: none;
 }
 .pill svg {
   width: 14px;
@@ -516,8 +548,9 @@ body[data-page="quiz-list"] .scroll {
   width: 100%;
   height: 48px;
   margin-top: 28px;
+  margin-bottom: 4px; /* 아래로 파묻히는 4px 만큼 자리를 비워 둬서 눌렀을 때 다음 요소와 안 겹치게 */
   border: 0;
-  border-radius: 10px;
+  border-radius: 14px;
   background: var(--primary);
   color: #fff;
   font-family: var(--font-brand);
@@ -527,13 +560,20 @@ body[data-page="quiz-list"] .scroll {
   text-align: center;
   padding-top: 3px; /* GmarketSans 글리프가 위로 떠 보여서 보정 */
   cursor: pointer;
+  box-shadow: var(--shadow-3d);
+  transition:
+    transform 0.08s ease,
+    box-shadow 0.08s ease;
 }
 .login-primary:active {
-  opacity: 0.85;
+  transform: translateY(4px);
+  box-shadow: 0 0 0 0 var(--primary-dark);
 }
 .login-primary:disabled {
   opacity: 0.6;
   cursor: wait;
+  transform: none;
+  box-shadow: var(--shadow-3d);
 }
 
 /* 이메일 로그인 / 회원가입 입력칸 (login.js) */
@@ -718,12 +758,12 @@ body[data-page="quiz-list"] .scroll {
   cursor: default;
 }
 
-/* 카드 */
+/* 카드 — 듀오링고식: 흐린 그림자보다 두꺼운 테두리로 입체감을 준다 */
 .card {
-  border-radius: 24px;
+  border-radius: var(--radius-card);
   background: var(--card);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-soft);
+  border: 2px solid var(--border);
+  box-shadow: none;
 }
 .card--tinted {
   background: var(--surface-tint);
@@ -842,17 +882,23 @@ body[data-page="quiz-list"] .scroll {
   padding-top: 200px;
 }
 .chat-greeting {
-  width: 272px;
-  /* 인사말이 길면 두 줄까지 늘어나도록 높이는 최소값만 정한다 */
+  /* 인사말 길이가 제각각이라(FIRST_GREETING/RETURN_GREETINGS) 고정폭 대신 내용만큼 늘어나되,
+     화면 폭을 넘지 않게 320px 에서 멈추고 그 안에서만 줄바꿈한다 (한 줄에 들어가면 한 줄로) */
+  width: auto;
+  max-width: 320px;
   min-height: 49px;
   display: grid;
   place-items: center;
+  /* 말풍선을 2px 위로, 아래 하쿠 캐릭터와는 더 떨어지게 */
+  margin: -2px 0 12px;
   padding: 8px 16px 15px;
   text-align: center;
   line-height: 1.4;
-  border-radius: 10px;
+  word-break: keep-all;
+  border: 2px solid var(--border);
+  border-radius: 16px;
   background: var(--card);
-  box-shadow: var(--shadow-soft);
+  box-shadow: none;
   /* 캐릭터 화면 말풍선 글꼴: 본문 글꼴(Pretendard) 굵게(700). 인사말과 하쿠의 대답 모두 이 칸을 쓴다 */
   font-family: "Pretendard", "Noto Sans KR", system-ui, sans-serif;
   font-weight: 700;
@@ -982,9 +1028,12 @@ body[data-page="quiz-list"] .scroll {
 .stage-feedback .system {
   margin-bottom: 0;
 }
-/* 대화 중에는 인사말 화면보다 위쪽 여백을 줄여서, 긴 말풍선·손잡이·빠른 버튼이 한 화면에 들어오게 한다 */
+/* 대화 중에는 인사말 화면보다 위쪽 여백을 줄여서, 긴 말풍선·손잡이·빠른 버튼이 한 화면에 들어오게 한다.
+   내용(말풍선+하쿠+손잡이)을 세로 가운데로 둬서, 화면이 넓을 때 하쿠와 입력창 사이에 남는 공간이
+   전부 아래로만 몰리지 않고 위아래로 고르게 나뉘게 한다 */
 #stage.stage--swipeable {
-  padding-top: 40px;
+  padding-top: 64px;
+  justify-content: center;
 }
 /* 대화 중 하쿠 화면은 아무 데서나 위로 쓸어 올려도 목록이 열린다 (chat.js).
    그 세로 쓸기를 브라우저 스크롤이 가로채지 않게 하고, 끄는 동안 글자가 선택되지 않게 한다 */
@@ -1000,7 +1049,7 @@ body[data-page="quiz-list"] .scroll {
   align-items: center;
   gap: 2px;
   min-height: 64px;
-  padding: 12px 20px 8px 6px;
+  padding: 20px 20px 8px 6px;
 }
 .topbar .chat__menu {
   padding: 12px 14px;
@@ -1079,20 +1128,29 @@ body[data-page="quiz-list"] .scroll {
   border: 0;
   font-family: inherit;
   cursor: pointer;
+  box-shadow: 0 3px 0 0 color-mix(in srgb, var(--surface-tint) 70%, var(--primary));
+  transition:
+    transform 0.08s ease,
+    box-shadow 0.08s ease;
 }
 .badge--button[hidden] {
   display: none;
 }
+.badge--button:active {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--surface-tint) 70%, var(--primary));
+}
 .badge--button:disabled {
   opacity: 0.6;
   cursor: default;
+  transform: none;
 }
-/* 문제 카드: 강조선·그림자 없이 얇은 회색 테두리 하나로 담백하게 */
+/* 문제 카드: 듀오링고식 두꺼운 회색 테두리, 그림자 없이 담백하게 */
 .q-card {
   margin-top: 12px;
   padding: 14px 16px;
-  border: 1px solid #e3e5ea;
-  border-radius: 14px;
+  border: 2px solid var(--border);
+  border-radius: 16px;
   background: #fbfbfd;
   box-shadow: none;
 }
@@ -1142,6 +1200,29 @@ body[data-page="quiz-list"] .scroll {
 .q-card textarea:focus {
   border-color: var(--primary);
 }
+/* 한 줄 주관식 입력칸 (설문 Q3 등). 입력칸인지 예시 글자인지 헷갈리지 않게
+   .q-card textarea 와 같은 테두리·배경에, 입력칸임이 바로 보이도록 안쪽 그림자를 살짝 넣는다 */
+.q-card__input {
+  width: 100%;
+  margin-top: 10px;
+  height: 44px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 13px;
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-tint);
+  color: var(--foreground);
+  outline: none;
+  box-shadow: inset 0 1px 3px rgba(28, 37, 65, 0.08);
+}
+.q-card__input::placeholder {
+  color: var(--muted-fg);
+}
+.q-card__input:focus {
+  border-color: var(--primary);
+  background: var(--card);
+}
 
 /* 객관식 보기 — 카드 전체가 눌리는 라디오 버튼 */
 .q-choices {
@@ -1158,7 +1239,7 @@ body[data-page="quiz-list"] .scroll {
   padding: 10px 14px;
   font-size: 12px;
   line-height: 1.45;
-  border: 1px solid var(--border);
+  border: 2px solid var(--border);
   border-radius: 14px;
   background: var(--card);
   cursor: pointer;
@@ -1264,16 +1345,24 @@ body[data-page="quiz-list"] .scroll {
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
-  border: 1px solid var(--border);
+  border: 2px solid var(--border);
   border-radius: 999px;
   background: var(--card);
   color: var(--muted-fg);
   cursor: pointer;
+  transition:
+    transform 0.08s ease,
+    box-shadow 0.08s ease;
 }
 .sort-tab[aria-pressed="true"] {
   border-color: transparent;
   background: var(--primary);
   color: var(--primary-fg);
+  box-shadow: var(--shadow-3d);
+}
+.sort-tab[aria-pressed="true"]:active {
+  transform: translateY(4px);
+  box-shadow: 0 0 0 0 var(--primary-dark);
 }
 .sort-tab:focus-visible {
   outline: 2px solid var(--primary);
@@ -1500,6 +1589,9 @@ body[data-page="quiz-list"] .scroll {
 .profile__avatar-badge svg {
   width: 13px;
   height: 13px;
+  position: relative;
+  left: 1px;
+  top: -1px;
 }
 .profile__avatar {
   display: block;
@@ -1548,18 +1640,24 @@ body[data-page="quiz-list"] .scroll {
 .profile__edit-btn {
   width: 100%;
   margin-top: 14px;
+  margin-bottom: 4px;
   padding: 8px 0;
   font: inherit;
   font-size: 13px;
   font-weight: 600;
   border: 0;
-  border-radius: 8px;
-  background: #efefef;
+  border-radius: 10px;
+  background: var(--gray-btn);
   color: var(--foreground);
   cursor: pointer;
+  box-shadow: var(--shadow-3d-gray);
+  transition:
+    transform 0.08s ease,
+    box-shadow 0.08s ease;
 }
 .profile__edit-btn:active {
-  opacity: 0.7;
+  transform: translateY(4px);
+  box-shadow: 0 0 0 0 var(--gray-btn-dark);
 }
 .profile__edit {
   margin-top: 14px;

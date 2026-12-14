@@ -31,6 +31,13 @@ def test_전에_다룬_개념을_정오_판별에_보여준다(api, gemini):
     assert "이 학생이 전에 다룬 개념: 펩타이드 결합, 아미노산" in check.text
 
 
+def test_개념_목록은_딴소리_판단에_쓰지_않게_한다(api, gemini):
+    # 목록이 과학 개념뿐일 때 'ComfyUI 는 오픈소스 툴이야' 같은 다른 분야 설명이 딴소리로 걸린 적이 있다.
+    send(api, ["광합성"])
+    check = next(c for c in gemini.calls if c.name == "CheckResult")
+    assert "is_off_topic 을 true 로 하지 마" in check.text
+
+
 def test_목록이_없으면_보여주지_않는다(api, gemini):
     send(api, [])
     check = next(c for c in gemini.calls if c.name == "CheckResult")

@@ -105,7 +105,10 @@ LEVEL_MODELS = _model_list("LEVEL_MODEL", "gemini-3.5-flash-lite")
 class CheckResult(BaseModel):
     is_off_topic: bool = Field(
         description="학습과 전혀 상관없는 장난, 욕, 의미 없는 말(예: '히히 똥', 'ㅋㅋㅋㅋ', 'asdf')이면 true. "
-        "인사, 질문, '모르겠어', 힌트 요청, 학습 내용에 대한 느낌·비유·경험은 false."
+        "인사, 질문, '모르겠어', 힌트 요청, 학습 내용에 대한 느낌·비유·경험은 false. "
+        "학교 과목이 아니어도(컴퓨터, 프로그램, 도구, 게임 등) 무언가를 설명하는 말이면 false. "
+        "단, 불결한 장난(똥·오줌·방귀 농담 등)이나 선정적인 말은 설명하는 형식이어도 true. "
+        "교과서 용어로 하는 배설·생식 설명은 false. 그 밖에 애매하면 false."
     )
     # 취약 개념(gap_records)의 이름으로 쓴다. 판별과 같은 호출에서 받으므로 Gemini 를 더 부르지 않는다.
     concept: str = Field(
@@ -526,7 +529,8 @@ def _check(message, history, known_concepts=()):
         text += (
             "\n\n이 학생이 전에 다룬 개념: " + ", ".join(known_concepts)
             + "\n이번 설명의 핵심 개념이 이 중 하나와 같은 개념이면 concept 에 그 이름을 글자 그대로 써. "
-            "더 넓거나 좁은 다른 개념이면 새 이름을 써."
+            "더 넓거나 좁은 다른 개념이면 새 이름을 써. "
+            "이 목록은 concept 이름을 맞추는 데만 써. 목록에 없는 새 주제라고 해서 is_off_topic 을 true 로 하지 마."
         )
     contents = [types.Content(role="user", parts=[types.Part(text=text)])]
 

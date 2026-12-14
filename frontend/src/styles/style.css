@@ -295,6 +295,20 @@ body[data-page="quiz-list"] .scroll {
 .alert-banner .system {
   margin-bottom: 0;
 }
+/* 인터넷이 끊겼을 때 안내 (offline.js). 폰 셸 폭에 맞춰 화면 맨 위에 고정 */
+.offline-banner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  z-index: 100;
+  width: calc(100% - 32px);
+  max-width: 358px;
+  transform: translateX(-50%);
+}
+.offline-banner .system {
+  margin-bottom: 0;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+}
 .system {
   margin-bottom: 10px;
   padding: 8px 12px;
@@ -1032,6 +1046,19 @@ body[data-page="quiz-list"] .scroll {
 .badge svg {
   width: 12px;
   height: 12px;
+}
+/* 버튼으로 쓰는 배지 (시험지의 [+ 막히기 쉬운 문제]). 모양은 .badge 그대로, 버튼 기본 테두리·글꼴만 지운다 */
+.badge--button {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+.badge--button[hidden] {
+  display: none;
+}
+.badge--button:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 /* 문제 카드: 강조선·그림자 없이 얇은 회색 테두리 하나로 담백하게 */
 .q-card {

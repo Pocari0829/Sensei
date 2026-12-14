@@ -5,6 +5,10 @@
 
 import * as config from "./config.js";
 import { supabase } from "./supabase.js";
+import { OFFLINE_MESSAGE } from "./offline.js";
+
+// 인터넷은 되는데 백엔드에 닿지 못했을 때(서버가 꺼져 있음, CORS 등)의 안내. (networkErrorMessage)
+const SERVER_UNREACHABLE_MESSAGE = "하쿠 서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.";
 
 // 백엔드 서버 주소. config.js 의 API_BASE_URL 을 쓴다.
 //   개발: serve_frontend.py 가 .env 의 API_BASE_URL 로 만든다. (없으면 아래 기본값)
@@ -79,8 +83,7 @@ export async function askHaku(
     // 멈추기 버튼으로 취소한 경우. (응답을 읽는 도중에 취소돼도 여기로 온다)
     if (signal?.aborted) return { ok: false, error: "취소됐어요.", aborted: true };
     // fetch 자체가 실패하는 경우(서버가 꺼져 있음, CORS, 네트워크 등)도 여기로 온다.
-    const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, error: message };
+    return { ok: false, error: networkErrorMessage(err) };
   }
 }
 
@@ -88,6 +91,18 @@ export async function askHaku(
 // (추가) 정오 판별 / 시험지 생성
 // askHaku 와 같은 방식: 실패해도 throw 하지 않고 {ok:false, error} 로 돌려준다.
 // ─────────────────────────────────────────────
+
+/**
+ * 요청이 실패했을 때 사용자에게 보여 줄 말.
+ *   인터넷이 끊겼으면      OFFLINE_MESSAGE ("인터넷 연결이 끊겼어요…")
+ *   서버에 닿지 못했으면    "서버에 연결하지 못했어요…" (서버가 꺼져 있음, CORS 등. 브라우저는 "Failed to fetch" 라고만 준다)
+ *   그 밖에는             서버가 보낸 오류 문구 그대로
+ */
+function networkErrorMessage(err) {
+  if (!navigator.onLine) return OFFLINE_MESSAGE;
+  if (err instanceof TypeError) return SERVER_UNREACHABLE_MESSAGE;
+  return err instanceof Error ? err.message : String(err);
+}
 
 async function postJson(path, body) {
   try {
@@ -110,8 +125,7 @@ async function postJson(path, body) {
 
     return data;
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, error: message };
+    return { ok: false, error: networkErrorMessage(err) };
   }
 }
 

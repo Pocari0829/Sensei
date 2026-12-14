@@ -7,12 +7,12 @@
 //   (캐시 먼저 방식은 빠르지만, 배포 후에도 예전 화면이 남아 있는 문제가 생기기 쉬워서 쓰지 않는다)
 // 다른 주소(Supabase, 백엔드, Google 로그인, 글꼴 CDN)로 가는 요청은 건드리지 않는다.
 //
-// [팀 논의 필요 D13] 오프라인 범위: 지금은 인터넷이 끊기면 화면만 뜨고 로그인·대화·퀴즈는 안 된다.
-//   (하쿠와 DB 가 모두 인터넷 너머에 있으므로) "인터넷 연결이 필요해요" 안내 화면을 따로 만들지 정하기.
+// 오프라인 범위 (팀 논의 D13): 인터넷이 끊기면 화면만 뜨고 로그인·대화·퀴즈는 안 된다.
+//   (하쿠와 DB 가 모두 인터넷 너머에 있으므로) 대신 화면 위쪽에 "인터넷 연결이 끊겼어요" 안내를 띄운다. (src/scripts/offline.js)
 // ─────────────────────────────────────────────
 
 // 캐시에 넣는 파일 목록이나 방식을 바꾸면 숫자를 올린다. 예전 캐시는 activate 에서 지운다.
-const CACHE_NAME = "sensei-v6";
+const CACHE_NAME = "sensei-v7";
 
 // 설치할 때 미리 받아 두는 파일. 하나가 없어도 나머지는 받는다.
 const PRECACHE = [
@@ -25,6 +25,9 @@ const PRECACHE = [
   "./src/pages/quiz.html",
   "./src/pages/quiz-list.html",
   "./src/styles/style.css",
+  // 인터넷이 끊긴 채로 처음 열어도 "인터넷 연결이 끊겼어요" 안내는 뜨게 (offline.js 는 pwa.js 가 불러온다)
+  "./src/scripts/pwa.js",
+  "./src/scripts/offline.js",
   "./public/mascot.png",
   "./public/avatar-default.svg",
   "./public/haku-shadow.png",

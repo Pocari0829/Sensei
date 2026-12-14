@@ -6,7 +6,7 @@
 |---|---|---|
 | 하는 일 | 화면 (HTML/JS/CSS, PWA) | 하쿠·정오 판별·문제 생성·채점 (Flask + Gemini) |
 | Root Directory | 비워 둠 (저장소 맨 위) | `backend` |
-| 설정 파일 | 맨 위 `vercel.json` (`node build_config.mjs` 로 `config.js` 를 만든다) | 없음. Vercel 이 `backend/app.py` 의 Flask `app` 을 알아서 찾는다 |
+| 설정 파일 | 맨 위 `vercel.json` (`node build_config.mjs` 로 `config.js` 를 만든다) | `backend/vercel.json` (Flask). 이 파일이 없으면 맨 위 `vercel.json` 이 백엔드에도 적용돼서 빌드가 실패한다. Flask `app` 은 `backend/app.py` 에서 알아서 찾는다 |
 | 주소 예 | `https://sensei.vercel.app` | `https://sensei-api.vercel.app` |
 
 왜 둘로 나누나: 프론트는 정적 파일이고 백엔드는 파이썬 서버라서 빌드 방법이 다르다.

@@ -3,18 +3,8 @@
 // [퀴즈 풀기] 로 들어오면 그 세션의 대화로 백엔드(/generate-quiz)가 문제를 만들고
 // (빈칸 / 객관식 중 어느 유형으로 낼지도 백엔드의 Gemini 가 고른다),
 // 만든 문제와 사용자가 쓴 답은 DB(quiz_items)에 저장한다. 자세한 흐름은 아래 "시험지 생성 연결".
-// 맨 위 주제 이름은 채팅 화면(chat.js)이 ?topic= 으로 넘겨준 값으로 채운다.
+// 맨 위 부제목은 ?topic=(개념 복습으로 들어왔을 때)이 있으면 그 개념, 없으면 그 대화의 주제로 채운다. (showSubtitle)
 // ─────────────────────────────────────────────
-
-document.addEventListener("DOMContentLoaded", () => {
-  const params = new URLSearchParams(window.location.search);
-  const topic = params.get("topic");
-  const subEl = document.getElementById("quiz-sub");
-
-  if (topic && subEl) {
-    subEl.textContent = `${topic} · 복습 퀴즈`;
-  }
-});
 
 // ─────────────────────────────────────────────
 // (추가) 시험지 생성 연결
@@ -257,12 +247,60 @@ function appendNewCards(quiz, from, scroll = from > 0) {
   }
 }
 
+// ─────────────────────────────────────────────
+// 맨 위 부제목: "광합성 · 개념 복습" (프로필의 다시 볼 개념, [+ 막히기 쉬운 문제] 로 들어옴)
+//            또는 "광합성은 엽록체에서… · 대화 복습" (채팅의 [퀴즈 풀기], 시험지 목록으로 들어옴)
+// ─────────────────────────────────────────────
+// ?topic= 은 채팅·시험지 목록도 대화 주제로 넘기므로, 대화 주제와 다를 때만 개념 복습으로 본다.
+function showSubtitle(topic, session) {
+  const subEl = document.getElementById("quiz-sub");
+  if (!subEl) return;
+  const sessionTopic = session?.topic || null;
+  if (topic && topic !== sessionTopic) subEl.textContent = `${topic} · 개념 복습`;
+  else if (sessionTopic || topic) subEl.textContent = `${sessionTopic || topic} · 대화 복습`;
+  else subEl.textContent = "대화 복습";
+}
+
+// ─────────────────────────────────────────────
+// [+ 막히기 쉬운 문제]: 내가 가장 자주 막힌 개념(틀린 횟수 + "더 쉽게"·"모르겠어" 횟수)으로 문제를 하나 더 만든다.
+// 프로필의 "다시 볼 개념" 과 같은 목록(store.getProfileStats 의 gaps, 많이 막힌 순서로 3개)을 쓰고,
+// 누르면 그 개념을 배운 대화의 시험지로 가서 그 개념 문제를 만든다. (?focus= 흐름은 loadQuiz 가 그대로 처리)
+// 방금 이 개념으로 들어왔으면(?topic=) 같은 개념을 또 고르지 않고 다음 개념을 고른다.
+// 막힌 개념이 하나도 없으면 버튼을 숨긴 채로 둔다.
+// ─────────────────────────────────────────────
+async function setupStuckChip(currentTopic) {
+  const chip = document.getElementById("stuck-chip");
+  if (!chip) return;
+  let gaps;
+  try {
+    ({ gaps } = await store.getProfileStats());
+  } catch (err) {
+    console.warn("막힌 개념을 불러오지 못했어요:", err);
+    return;
+  }
+  const current = store.conceptKey(currentTopic);
+  const gap = gaps.find((g) => store.conceptKey(g.concept) !== current) ?? gaps[0];
+  if (!gap) return;
+
+  chip.title = `'${gap.concept}' 문제 만들기`;
+  chip.setAttribute("aria-label", `막히기 쉬운 문제: '${gap.concept}' 문제 만들기`);
+  chip.hidden = false;
+  chip.addEventListener("click", () => {
+    chip.disabled = true;
+    const params = new URLSearchParams({ topic: gap.concept, focus: gap.concept });
+    if (gap.sessionId) params.set("session", gap.sessionId);
+    window.location.href = `./quiz.html?${params}`;
+  });
+}
+
 async function loadQuiz() {
   // 채팅의 [퀴즈 풀기] 가 넘겨준 세션. 없으면(주소로 바로 들어옴) 가장 최근에 대화한 세션.
   const params = new URLSearchParams(window.location.search);
   const sessionId = params.get("session");
   // 프로필의 "다시 볼 개념" 에서 들어왔으면 그 개념. 이 개념을 묻는 새 문제를 하나 만든다.
   const focus = params.get("focus")?.trim().slice(0, FOCUS_MAX_LENGTH) || null;
+  const topic = params.get("topic")?.trim() || null;
+  setupStuckChip(topic);
   if (focus) {
     // 새로고침하거나 뒤로 가기로 다시 들어왔을 때 또 만들지 않게, 주소에서 focus 를 지운다.
     params.delete("focus");
@@ -274,7 +312,9 @@ async function loadQuiz() {
     session = sessionId ? await store.getSession(sessionId) : await store.getLatestSession();
     // 이 대화로 지금까지 만든 문제들. 없으면 빈 시험지에서 시작한다.
     quiz = session ? await store.getQuiz(session.id) : null;
+    showSubtitle(topic, session);
   } catch (err) {
+    showSubtitle(topic, null);
     replaceCards(infoCard(`대화를 불러오지 못했어요. 잠시 후 새로고침해 주세요. (${err.message})`));
     updatePager(0);
     return;

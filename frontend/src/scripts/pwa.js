@@ -12,6 +12,9 @@
 //   아이콘을 바꾸면 같은 이름, 같은 크기(정사각형)로 덮어쓰면 된다.
 // ─────────────────────────────────────────────
 
+// 인터넷이 끊기면 화면 위쪽에 안내를 띄운다. (모든 페이지가 이 파일을 불러오므로 여기서 같이 켠다)
+import "./offline.js";
+
 if ("serviceWorker" in navigator) {
   // 서비스 워커 파일은 frontend 맨 위에 있어야 모든 페이지를 맡을 수 있다. (이 파일 기준 ../../)
   const url = new URL("../../service-worker.js", import.meta.url);

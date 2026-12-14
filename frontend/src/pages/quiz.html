@@ -30,8 +30,9 @@
       <div class="scroll" style="padding: 0 20px 12px">
         <div>
           <h2 class="quiz-title">오늘의 시험지</h2>
-          <p class="quiz-sub" id="quiz-sub">단백질 · 빈틈 2개 발견됨</p>
-          <span class="badge">
+          <!-- 부제목과 [+ 막히기 쉬운 문제] 는 quiz.js 가 채운다. 막힌 개념이 없으면 버튼은 숨긴 채로 둔다 -->
+          <p class="quiz-sub" id="quiz-sub">시험지를 준비하고 있어요</p>
+          <button type="button" class="badge badge--button" id="stuck-chip" hidden>
             <svg
               viewBox="0 0 24 24"
               fill="none"
@@ -42,7 +43,7 @@
               <path d="M12 3v18M3 12h18" />
             </svg>
             막히기 쉬운 문제
-          </span>
+          </button>
         </div>
 
         <div class="card q-card">

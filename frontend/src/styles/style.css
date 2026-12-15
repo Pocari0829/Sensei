@@ -2119,3 +2119,137 @@ body.menu-open {
     transition: none;
   }
 }
+
+/* =========================================================
+   에너지 창 (energy.js) — 상단 바의 ⚡ 배지를 누르면 화면 아래에서 올라온다.
+   가득 찰 때까지 남은 시간, 남은 에너지 막대, 다음 1개까지 남은 시간
+   ========================================================= */
+/* 배지는 누를 수 있는 버튼이다. 모양은 위의 .energy-badge 그대로 두고 버튼 기본 테두리·글꼴만 지운다 */
+button.energy-badge {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+button.energy-badge:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.energy-sheet {
+  width: min(390px, 100%);
+  max-width: 100%;
+  margin: auto auto 0;
+  padding: 0;
+  border: 0;
+  border-radius: 24px 24px 0 0;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 -8px 32px rgba(28, 37, 65, 0.18);
+}
+.energy-sheet[open] {
+  animation: energy-sheet-up 0.22s ease-out;
+}
+.energy-sheet::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+}
+.energy-sheet__body {
+  padding: 12px 20px 28px;
+}
+.energy-sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+}
+.energy-sheet__title {
+  font-size: 19px;
+  font-weight: 700;
+}
+.energy-sheet__close {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-right: -8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-fg);
+  cursor: pointer;
+}
+.energy-sheet__close svg {
+  width: 22px;
+  height: 22px;
+}
+.energy-sheet__close:focus-visible {
+  outline: 2px solid var(--primary);
+}
+.energy-sheet__status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--muted-fg);
+}
+.energy-sheet__full {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.energy-sheet__full svg {
+  width: 16px;
+  height: 16px;
+}
+/* 남은 에너지 막대. 가운데 "20 / 30" */
+.energy-meter {
+  position: relative;
+  height: 32px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border);
+}
+.energy-meter__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.3s ease;
+}
+.energy-meter--low .energy-meter__fill {
+  background: #e5484d;
+}
+.energy-meter__text {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+.energy-sheet__next {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--muted-fg);
+}
+.energy-sheet__next strong {
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+@keyframes energy-sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .energy-sheet[open] {
+    animation: none;
+  }
+  .energy-meter__fill {
+    transition: none;
+  }
+}

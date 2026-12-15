@@ -60,6 +60,7 @@
 
 - [x] **Supabase SQL 실행**: 설문 칸(`users.survey`)과 보안 규칙(RLS). 2026-12-13 실행함 (`supabase/2026-12-13_rls.sql`)
 - [x] **Supabase SQL 실행**: 에너지. 2026-12-14 실행함 (`supabase/2026-12-14_energy.sql`)
+- [ ] **Supabase SQL 실행**: 충전을 표에도 보이게 하는 예약 작업 (`supabase/2026-12-15_energy_refill_cron.sql`). 안 해도 앱의 에너지는 정확합니다. 대시보드 표의 숫자만 늦게 바뀝니다.
 - [ ] **Vercel 배포**: `DEPLOY.md` 순서대로
   - [x] 프론트 프로젝트(`sensei`, 주소 `senseisc.vercel.app`)를 `Pocari0829/Sensei` 에 연결
   - [ ] 백엔드 프로젝트(`sensei-api`, Root Directory `backend`) 만들기 + 환경변수

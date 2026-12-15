@@ -40,7 +40,7 @@
 ### 공통: 남은 에너지 (`energy.js`) — 채팅, 시험지
 | 지킬 것 | 하는 일 |
 |---|---|
-| `#energy-badge`, 그 안의 `.energy-badge__count` | 위쪽 오른쪽의 남은 에너지 (`hidden`). 적으면 `energy-badge--low` 가 붙음 |
+| `#energy-badge` (`<button>`), 그 안의 `.energy-badge__count` | 위쪽 오른쪽의 남은 에너지 (`hidden`). 적으면 `energy-badge--low` 가 붙음. 누르면 에너지 창이 열림 |
 
 ### 로그인 `index.html` (`login.js`)
 | 지킬 것 | 하는 일 |
@@ -147,6 +147,7 @@ CSS 에 이 클래스의 모양이 있어야 합니다.
 | 시험지 문제 칸 | `quiz.js` | `.q-card`(+ `data-index`), `.q-card__text`, `textarea`, `input[type="radio"]`, `.q-result` |
 | 채팅 말풍선 | `chat.js` | `.bubble--sensei` |
 | 처음 환영 화면 | `chat.js` | `#welcome`, `.welcome__start` |
+| 에너지 창 (⚡ 배지를 누르면 열림) | `energy.js` | `#energy-sheet`, `.energy-sheet__close`, `.energy-sheet__state`, `.energy-sheet__full`, `.energy-sheet__full-time`, `.energy-meter`, `.energy-meter__fill`, `.energy-meter__text`, `.energy-sheet__next` |
 | 다시 볼 개념 항목 | `dashboard.js` | (찾지 않음. 모양만 바꾸면 됨) |
 | 인터넷 끊김 안내 | `offline.js` | (찾지 않음. 모양은 `.offline-banner` + `.system`) |
 
@@ -154,7 +155,7 @@ CSS 에 이 클래스의 모양이 있어야 합니다.
 
 ## 5. 다 바꾼 뒤에
 
-- [ ] `frontend/service-worker.js` 의 `CACHE_NAME` 숫자를 하나 올립니다. (예: `sensei-v8` → `sensei-v9`) 설치한 앱에 남은 옛 CSS 가 새것으로 바뀝니다.
+- [ ] `frontend/service-worker.js` 의 `CACHE_NAME` 숫자를 하나 올립니다. (예: `sensei-v9` → `sensei-v10`) 설치한 앱에 남은 옛 CSS 가 새것으로 바뀝니다.
 - [ ] 새 그림·아이콘 파일을 추가했으면 `service-worker.js` 의 `PRECACHE` 목록에도 넣습니다.
 - [ ] 직접 눌러 보기 (자동 테스트는 백엔드만 검사합니다)
   - [ ] 로그인 → 채팅에서 설명 3번 → [퀴즈 풀기] → 답 쓰고 [채점하기]

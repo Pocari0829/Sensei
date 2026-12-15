@@ -18,11 +18,11 @@
         </button>
         <h1 class="topbar__title">시험지</h1>
         <div class="topbar__actions">
-          <!-- 남은 에너지. energy.js 가 채우고 켠다 -->
-          <span class="energy-badge" id="energy-badge" role="img" hidden>
+          <!-- 남은 에너지. energy.js 가 채우고 켠다. 누르면 남은 시간이 나오는 에너지 창이 열린다 -->
+          <button type="button" class="energy-badge" id="energy-badge" aria-haspopup="dialog" hidden>
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z" /></svg>
             <span class="energy-badge__count"></span>
-          </span>
+          </button>
           <!-- 풀던 대화로 바로 돌아가는 버튼 (☰ 메뉴에는 "이어서 대화하기"가 없어서 따로 둔다) -->
           <a class="icon-btn" href="./chat.html" aria-label="대화로 돌아가기">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">

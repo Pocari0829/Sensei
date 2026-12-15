@@ -28,6 +28,7 @@
 -- ─── 칸 ─────────────────────────────────────────────────────
 -- energy     energy_at 때의 에너지. 그 뒤로 충전된 양은 읽을 때 계산한다. (energy_now)
 --            그래서 대시보드에 보이는 값은 지금 에너지보다 적을 수 있다.
+--            (2026-12-15_energy_refill_cron.sql 을 실행하면 예약 작업이 1분마다 칸을 맞춘다)
 -- energy_at  충전 시간을 재기 시작한 시각.
 alter table public.users
   add column if not exists energy integer not null default 30,

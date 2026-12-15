@@ -2208,13 +2208,15 @@ button.energy-badge:focus-visible {
   height: 32px;
   margin-top: 10px;
   overflow: hidden;
+  border: 2px solid #c3d1ec; /* 창 바탕도 막대도 흰색이라, 막대 테두리로 구분한다 */
   border-radius: 999px;
   background: var(--border);
 }
 .energy-meter__fill {
   height: 100%;
+  border-right: 2px solid #c3d1ec; /* 흰색 칸과 연한 파랑 빈 칸 사이 경계선 */
   border-radius: 999px;
-  background: var(--primary);
+  background: #ffffff;
   transition: width 0.3s ease;
 }
 .energy-meter--low .energy-meter__fill {

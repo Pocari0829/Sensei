@@ -53,8 +53,11 @@
         <div class="login-social">
           <p class="login-social__label"><span>소셜 로그인</span></p>
           <div class="login-social__row">
-            <!-- Google 공식 로그인 버튼이 이 자리에 그려진다 (login.js) -->
-            <div class="google-btn google-btn--circle" id="google-login-btn"></div>
+            <!-- 직접 만든 버튼 + google.accounts.id.prompt() 로 로그인 창을 띄운다 (login.js).
+                 Google 공식 버튼(테두리 있는 흰 원)을 쓰지 않고 G 로고만 bare 하게 둔다 -->
+            <button type="button" class="social-circle social-circle--google" id="google-login-btn" aria-label="Google로 로그인">
+              <img src="../../public/icon-google.svg" alt="" />
+            </button>
             <!-- 누르면 카카오 로그인 화면으로 이동했다가 돌아온다 (login.js) -->
             <button type="button" class="social-circle social-circle--kakao" id="kakao-login-btn" aria-label="카카오로 로그인">
               <img src="../../public/icon-kakao.svg" alt="" />

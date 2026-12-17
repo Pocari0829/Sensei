@@ -2,10 +2,11 @@
 // index.html(로그인 화면) 전용 스크립트.
 //
 // Google 공식 로그인(Google Identity Services)을 쓴다.
-// - 로그인 버튼: Google 이 직접 그려주는 공식 버튼. 누르면 Google 의 작은 로그인 창이 뜬다.
-//   버튼 안쪽은 Google 이 그려서 CSS 로는 못 바꾸고, Google 이 정한 선택지 안에서만 고를 수 있다.
-//   그래서 원래 디자인(흰색 알약 모양 + 가운데 로고 + 꽉 찬 너비)에 가장 가깝게 골랐다.
-//   (공식 버튼을 투명하게 숨기거나 다른 것으로 가리면, Google 에 로그인된 Chrome 이 클릭을 무시한다)
+// - 로그인 버튼: 디자인에 맞춰 우리가 직접 만든 버튼(bare G 로고, 테두리 없음)이다.
+//   Google 이 그려주는 공식 버튼(renderButton)은 흰 배경 + 회색 테두리 조합만 있고 테두리를 없앨 수 없어서,
+//   대신 Google 이 공식 지원하는 "커스텀 버튼" 방식을 쓴다: 버튼을 누르면 google.accounts.id.prompt() 로
+//   Google 의 로그인 창(One Tap/계정 선택)을 코드로 띄운다. (공식 버튼을 투명하게 숨기거나 다른 것으로
+//   가리는 것과는 다르다 — 그건 Chrome 이 클릭을 무시하지만, 이 방식은 Google 문서에 나온 정식 방법이다)
 // - 자동 로그인(One Tap): 전에 로그인한 적이 있으면 버튼을 누르지 않아도 Google 이 알아서 로그인시킨다.
 // 어느 쪽이든 Google 이 준 ID 토큰을 Supabase 에 넘겨서 로그인을 마친다.
 //
@@ -212,12 +213,14 @@ async function startGoogleLogin() {
     google.accounts.id.disableAutoSelect();
   }
 
-  google.accounts.id.renderButton(googleBtnHost, {
-    type: "icon", // 로고만 있는 동그란 아이콘 버튼 (카카오 버튼과 나란히 두기 위함)
-    theme: "outline", // 흰색 + 회색 테두리
-    shape: "circle",
-    size: "large", // 고를 수 있는 가장 큰 크기(40px). CSS 로 키우면 클릭이 막힐 수 있어서 그대로 둔다
-    locale: "ko",
+  // 우리가 만든 버튼을 누르면 Google 의 로그인 창(One Tap/계정 선택)을 코드로 띄운다.
+  googleBtnHost.addEventListener("click", () => {
+    google.accounts.id.prompt((notification) => {
+      // 최근에 닫았거나 쓸 계정이 없어서 못 띄웠으면 안내한다. (notification.getNotDisplayedReason 등)
+      if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
+        showError("Google 로그인 창을 열지 못했어요. 잠시 후 다시 시도해주세요.");
+      }
+    });
   });
 
   // One Tap: 화면 위에 Google 계정 선택 창을 띄운다. auto_select 면 여기서 자동 로그인된다.
